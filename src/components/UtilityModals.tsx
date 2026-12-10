@@ -23,12 +23,23 @@ import {
 /* 1. Offline Banner */
 export const OfflineBanner: React.FC = () => {
   const isOnline = useOnlineStatus();
-  if (isOnline) return null;
+  const [dismissed, setDismissed] = useState(false);
+  if (isOnline || dismissed) return null;
 
   return (
-    <div className="fixed bottom-20 left-4 z-50 flex items-center gap-2 rounded-xl bg-amber-500 px-3.5 py-2 text-xs font-semibold text-white shadow-lg sm:bottom-5">
-      <WifiOff className="w-3.5 h-3.5" />
-      <span>Offline Mode — Saved opportunities available from cache</span>
+    <div className="fixed bottom-20 left-4 z-50 flex items-center justify-between gap-3 rounded-xl bg-amber-500/95 px-3.5 py-2 text-xs font-semibold text-white shadow-lg sm:bottom-5 backdrop-blur-md">
+      <div className="flex items-center gap-2">
+        <WifiOff className="w-3.5 h-3.5" />
+        <span>Offline Mode Active</span>
+      </div>
+      <button
+        type="button"
+        onClick={() => setDismissed(true)}
+        className="text-white/80 hover:text-white px-1.5 py-0.5 rounded hover:bg-black/20 text-xs transition"
+        aria-label="Dismiss banner"
+      >
+        Dismiss
+      </button>
     </div>
   );
 };
