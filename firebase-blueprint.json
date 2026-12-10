@@ -1,0 +1,285 @@
+{
+  "entities": {
+    "UserPublicProfile": {
+      "title": "UserPublicProfile",
+      "description": "Public portfolio identity and rank metrics without private PII.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "username": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\.\\-]+$" },
+        "city": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "bio": { "type": "string", "maxLength": 400 },
+        "role": { "type": "string", "enum": ["user", "organiser", "admin"] },
+        "rank": { "type": "string", "maxLength": 32 },
+        "college": { "type": "string", "maxLength": 120 },
+        "points": { "type": "number" },
+        "pendingPoints": { "type": "number" },
+        "streakDays": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "username", "role", "points", "createdAt", "updatedAt"]
+    },
+    "UserPrivateInfo": {
+      "title": "UserPrivateInfo",
+      "description": "Private user PII, cap counters, and anti-abuse device metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "phone": { "type": "string", "maxLength": 32 },
+        "upiHandle": { "type": "string", "maxLength": 80 },
+        "deviceId": { "type": "string", "minLength": 4, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "dailyEarnedPts": { "type": "number" },
+        "monthlyEarnedPts": { "type": "number" },
+        "lastAccrualDate": { "type": "string", "maxLength": 16 },
+        "profileBonusClaimed": { "type": "boolean" },
+        "referralClaimed": { "type": "boolean" },
+        "accountFrozen": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "deviceId", "dailyEarnedPts", "monthlyEarnedPts", "updatedAt"]
+    },
+    "AdminEntry": {
+      "title": "AdminEntry",
+      "description": "Allowlisted platform administrator identity.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 160 },
+        "grantedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "email", "grantedAt"]
+    },
+    "EconomyConfig": {
+      "title": "EconomyConfig",
+      "description": "Platform-wide sustainable earning rates, caps, and commission settings.",
+      "type": "object",
+      "properties": {
+        "dailyLoginPts": { "type": "number" },
+        "missionMinPts": { "type": "number" },
+        "missionMaxPts": { "type": "number" },
+        "eventAttendancePts": { "type": "number" },
+        "profileCompletedPts": { "type": "number" },
+        "referralBonusPts": { "type": "number" },
+        "dailyActivityCapPts": { "type": "number" },
+        "monthlyActivityCapPts": { "type": "number" },
+        "minWithdrawalPts": { "type": "number" },
+        "pointsPerTenInr": { "type": "number" },
+        "platformCommissionPct": { "type": "number" },
+        "totalPointsIssued": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "dailyLoginPts",
+        "missionMinPts",
+        "missionMaxPts",
+        "eventAttendancePts",
+        "profileCompletedPts",
+        "referralBonusPts",
+        "dailyActivityCapPts",
+        "monthlyActivityCapPts",
+        "minWithdrawalPts",
+        "pointsPerTenInr",
+        "platformCommissionPct",
+        "updatedAt"
+      ]
+    },
+    "PaidOpportunity": {
+      "title": "PaidOpportunity",
+      "description": "Marketplace opportunity listing including paid categories and organiser escrow budget.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organiserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "paidCategory": {
+          "type": "string",
+          "enum": [
+            "paid-gig",
+            "paid-internship",
+            "bounty-contest",
+            "ugc-task",
+            "scholarship-grant",
+            "mentor-session",
+            "ambassador-stipend"
+          ]
+        },
+        "paidAmountInr": { "type": "number" },
+        "escrowBudgetInr": { "type": "number" },
+        "commissionPct": { "type": "number" },
+        "paymentStatus": { "type": "string", "enum": ["Open", "Escrow Funded", "Booking Required", "Released"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organiserId", "title", "paidAmountInr", "paymentStatus", "createdAt", "updatedAt"]
+    },
+    "WalletTransaction": {
+      "title": "WalletTransaction",
+      "description": "Scoped user ledger transaction for earned, pending, and withdrawn balances.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["earn", "spend"] },
+        "status": { "type": "string", "enum": ["available", "pending", "withdrawn"] },
+        "category": { "type": "string", "maxLength": 32 },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "amountPoints": { "type": "number" },
+        "amountInr": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "type", "status", "category", "title", "amountPoints", "createdAt"]
+    },
+    "WithdrawalRequest": {
+      "title": "WithdrawalRequest",
+      "description": "User point-to-INR withdrawal request queued for 3-5 day admin review.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "points": { "type": "number" },
+        "amountInr": { "type": "number" },
+        "method": { "type": "string", "enum": ["UPI", "Bank Transfer"] },
+        "destination": { "type": "string", "minLength": 4, "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "userName", "points", "amountInr", "method", "destination", "status", "createdAt", "updatedAt"]
+    },
+    "FlaggedActivity": {
+      "title": "FlaggedActivity",
+      "description": "Anti-abuse queue entry for duplicate devices, referral anomalies, or rapid submissions.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userName": { "type": "string", "maxLength": 80 },
+        "deviceId": { "type": "string", "maxLength": 128 },
+        "reason": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "severity": { "type": "string", "enum": ["low", "medium", "high"] },
+        "status": { "type": "string", "enum": ["open", "cleared", "frozen"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "reason", "severity", "status", "createdAt", "updatedAt"]
+    },
+    "MentorBooking": {
+      "title": "MentorBooking",
+      "description": "Paid mentor session or workshop booking with mock payment and reschedule status.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "mentorName": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "slotLabel": { "type": "string", "minLength": 3, "maxLength": 80 },
+        "amountInr": { "type": "number" },
+        "status": { "type": "string", "enum": ["confirmed", "rescheduled", "cancelled"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "opportunityId", "title", "mentorName", "slotLabel", "amountInr", "status", "createdAt", "updatedAt"]
+    },
+    "OrganiserInvoice": {
+      "title": "OrganiserInvoice",
+      "description": "Organiser escrow deposit, platform commission, and payout settlement invoice.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organiserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityTitle": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "budgetInr": { "type": "number" },
+        "commissionInr": { "type": "number" },
+        "totalChargedInr": { "type": "number" },
+        "status": { "type": "string", "enum": ["escrowed", "released", "refunded"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "organiserId", "opportunityId", "opportunityTitle", "budgetInr", "commissionInr", "totalChargedInr", "status", "createdAt"]
+    },
+    "AbuseReport": {
+      "title": "AbuseReport",
+      "description": "User-submitted report or abuse flag on a listing or account.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "targetRef": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "details": { "type": "string", "minLength": 5, "maxLength": 1000 },
+        "status": { "type": "string", "enum": ["open", "reviewed"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "reporterUid", "targetRef", "category", "details", "status", "createdAt"]
+    },
+    "FeedbackItem": {
+      "title": "FeedbackItem",
+      "description": "User experience feedback submission.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "rating": { "type": "number" },
+        "category": { "type": "string", "minLength": 2, "maxLength": 48 },
+        "message": { "type": "string", "minLength": 3, "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "rating", "category", "message", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserPublicProfile" },
+      "description": "Public user portfolio profiles with no private PII."
+    },
+    "/users/{userId}/private/info": {
+      "schema": { "$ref": "#/entities/UserPrivateInfo" },
+      "description": "Owner-only and admin-only PII, device ID, and daily/monthly cap state."
+    },
+    "/admins/{userId}": {
+      "schema": { "$ref": "#/entities/AdminEntry" },
+      "description": "Verified platform administrator records."
+    },
+    "/config/economy": {
+      "schema": { "$ref": "#/entities/EconomyConfig" },
+      "description": "Admin-managed economy rates, caps, and commission settings."
+    },
+    "/opportunities/{opportunityId}": {
+      "schema": { "$ref": "#/entities/PaidOpportunity" },
+      "description": "Published opportunity listings and organiser escrow metadata."
+    },
+    "/wallets/{userId}/transactions/{transactionId}": {
+      "schema": { "$ref": "#/entities/WalletTransaction" },
+      "description": "Per-user wallet transactions scoped to owner and admin."
+    },
+    "/withdrawals/{withdrawalId}": {
+      "schema": { "$ref": "#/entities/WithdrawalRequest" },
+      "description": "User withdrawal requests reviewed by admins within 3-5 days."
+    },
+    "/flaggedActivity/{flagId}": {
+      "schema": { "$ref": "#/entities/FlaggedActivity" },
+      "description": "Anti-abuse alerts reviewed by platform admins."
+    },
+    "/bookings/{bookingId}": {
+      "schema": { "$ref": "#/entities/MentorBooking" },
+      "description": "Paid mentor session and workshop bookings owned by the learner."
+    },
+    "/invoices/{invoiceId}": {
+      "schema": { "$ref": "#/entities/OrganiserInvoice" },
+      "description": "Organiser escrow and platform commission invoices."
+    },
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/AbuseReport" },
+      "description": "Submitted trust, abuse, and contact reports."
+    },
+    "/feedback/{feedbackId}": {
+      "schema": { "$ref": "#/entities/FeedbackItem" },
+      "description": "Submitted product feedback records."
+    }
+  }
+}
