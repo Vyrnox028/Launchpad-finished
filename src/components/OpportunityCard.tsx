@@ -9,11 +9,13 @@ import {
   ChevronUp,
   Clock,
   EyeOff,
+  Flag,
   Flame,
   FolderPlus,
   GitCompare,
   MoreVertical,
   Share2,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { useSettings } from '../context/SettingsContext';
@@ -25,6 +27,7 @@ import {
   CurrencyCode,
   DeadlineReminderLead,
   LanguageCode,
+  Opportunity,
   OpportunityMatch,
 } from '../types/launchpad';
 import { downloadOpportunityICS, shareOpportunity } from '../utils/calendar';
@@ -53,6 +56,8 @@ interface OpportunityCardProps {
   onToggleCompare: (id: string) => void;
   onDismiss?: (id: string) => void;
   onToast?: (msg: string) => void;
+  onOpenCityPage?: (cityName: string, state?: string) => void;
+  onReportListing?: (opp: Opportunity) => void;
 }
 
 export const OpportunityCard: React.FC<OpportunityCardProps> = ({
@@ -74,6 +79,8 @@ export const OpportunityCard: React.FC<OpportunityCardProps> = ({
   onToggleCompare,
   onDismiss,
   onToast,
+  onOpenCityPage,
+  onReportListing,
 }) => {
   const { settings, formatDistance, formatDate } = useSettings();
   const { play } = useSound();
@@ -245,12 +252,17 @@ export const OpportunityCard: React.FC<OpportunityCardProps> = ({
                 <span className="font-medium text-[#0F172A] dark:text-slate-200 truncate max-w-[180px]">
                   {opportunity.organiser.name}
                 </span>
-                {opportunity.organiser.verified && (
+                {opportunity.verifiedSource ? (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-500/12 px-1.5 py-0.5 text-[11px] text-emerald-700 dark:text-emerald-300 font-semibold whitespace-nowrap">
+                    <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Verified source</span>
+                  </span>
+                ) : opportunity.organiser.verified ? (
                   <span className="inline-flex items-center gap-1 text-[#0D9488] dark:text-[#2DD4BF] font-medium whitespace-nowrap">
                     <BadgeCheck className="w-3.5 h-3.5 shrink-0" />
                     <span>Verified</span>
                   </span>
-                )}
+                ) : null}
               </div>
             </div>
 
@@ -338,6 +350,20 @@ export const OpportunityCard: React.FC<OpportunityCardProps> = ({
                       <span className="truncate">Add to {collectionBoards[0].name}</span>
                     </button>
                   )}
+                  {onReportListing && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        play('tap');
+                        onReportListing(opportunity);
+                      }}
+                      className="flex w-full items-center gap-2 rounded-xl px-3 py-2 text-left font-medium text-amber-600 dark:text-amber-300 hover:bg-amber-500/10"
+                    >
+                      <Flag className="w-3.5 h-3.5" />
+                      <span>Report this listing</span>
+                    </button>
+                  )}
                   {onDismiss && (
                     <button
                       type="button"
@@ -361,12 +387,31 @@ export const OpportunityCard: React.FC<OpportunityCardProps> = ({
           <div className="mt-2.5 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-slate-900/70 dark:text-[#94A3B8]">
             <span>{dateLabel}</span>
             <span aria-hidden="true">·</span>
-            <span>
-              {opportunity.city}
-              {opportunity.mode === 'in-person' && distanceKm !== null
-                ? ` (${formatDistance(distanceKm)})`
-                : ''}
-            </span>
+            {onOpenCityPage && opportunity.city.toLowerCase() !== 'online' ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  play('tap');
+                  onOpenCityPage(opportunity.city, opportunity.state);
+                }}
+                className="font-semibold text-[#0284C7] dark:text-[#38BDF8] hover:underline focus-visible:outline-2 focus-visible:outline-[#38BDF8] rounded"
+                title={`Open ${opportunity.city} city page`}
+              >
+                {opportunity.city}
+                {opportunity.state ? `, ${opportunity.state}` : ''}
+                {opportunity.mode === 'in-person' && distanceKm !== null
+                  ? ` (${formatDistance(distanceKm)})`
+                  : ''}
+              </button>
+            ) : (
+              <span>
+                {opportunity.city}
+                {opportunity.mode === 'in-person' && distanceKm !== null
+                  ? ` (${formatDistance(distanceKm)})`
+                  : ''}
+              </span>
+            )}
             <span aria-hidden="true">·</span>
             <span className="capitalize">{opportunity.mode}</span>
             <span aria-hidden="true">·</span>

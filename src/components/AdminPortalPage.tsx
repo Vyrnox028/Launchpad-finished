@@ -53,6 +53,7 @@ import {
   WithdrawalRequest,
 } from '../types/launchpad';
 import { getUserRank } from '../utils/matching';
+import { batchImportIndiaCitiesToFirestore } from '../services/firebaseSync';
 import { BrandMark } from './BrandMark';
 
 interface AdminPortalPageProps {
@@ -1355,56 +1356,107 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
         )}
 
         {tab === 'listings' && (
-          <div className="space-y-4">
-            <h2 className="font-display text-lg font-bold">Listing Moderation Queue</h2>
-            <div className="space-y-3">
-              {opportunities.slice(0, 8).map((opp) => (
-                <div
-                  key={opp.id}
-                  className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                >
-                  <div className="space-y-1">
-                    <div className="flex items-center gap-2">
-                      <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-400 uppercase">
-                        {opp.category}
-                      </span>
-                      <span className="text-xs text-slate-400">Organiser: {opp.organiser.name}</span>
-                    </div>
-                    <div className="font-display text-sm font-semibold text-white">{opp.title}</div>
-                    <div className="text-xs text-slate-400">
-                      {opp.city} · {opp.dateISO.slice(0, 10)}
-                    </div>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        play('success');
-                        onUpdateOpportunityStatus(opp.id, 'approved');
-                        logAction(`Approved listing: ${opp.title}`);
-                        onToast(`Approved listing "${opp.title}"`);
-                      }}
-                      className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/20 px-3 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/30 transition"
-                    >
-                      <CheckCircle2 className="w-3.5 h-3.5" />
-                      <span>Approve</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        play('delete');
-                        onUpdateOpportunityStatus(opp.id, 'rejected');
-                        logAction(`Rejected listing: ${opp.title}`);
-                        onToast(`Rejected listing "${opp.title}"`);
-                      }}
-                      className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-400 hover:bg-rose-500/30 transition"
-                    >
-                      <XCircle className="w-3.5 h-3.5" />
-                      <span>Reject</span>
-                    </button>
-                  </div>
+          <div className="space-y-6">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/60 border border-white/10 p-5 rounded-2xl">
+              <div>
+                <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                  <span>India Cities Dataset Seed</span>
+                  <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400">All 36 States & UTs</span>
+                </h3>
+                <p className="text-xs text-slate-400 mt-1">
+                  Import open-licensed districts, towns, and cities into Firestore for searchable location filtering.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={async () => {
+                  play('success');
+                  try {
+                    const count = await batchImportIndiaCitiesToFirestore();
+                    onToast(`Successfully seeded ${count} cities & districts to Firestore!`);
+                  } catch (e: any) {
+                    onToast(`City seed failed: ${e?.message || 'Unknown error'}`);
+                  }
+                }}
+                className="min-h-[40px] px-4 rounded-xl bg-cyan-500 font-semibold text-white hover:bg-cyan-400 transition inline-flex items-center gap-2 text-xs"
+              >
+                <Sparkles className="w-4 h-4" />
+                <span>Import Cities Dataset</span>
+              </button>
+            </div>
+
+            <div className="space-y-4">
+              <h2 className="font-display text-lg font-bold">Listing Moderation Queue</h2>
+              {opportunities.length === 0 ? (
+                <div className="rounded-2xl border border-white/10 bg-slate-900/40 p-8 text-center space-y-3">
+                  <Clock className="w-8 h-8 text-slate-500 mx-auto" />
+                  <div className="font-display text-sm font-semibold text-slate-300">No pending or active listings in Firestore</div>
+                  <p className="text-xs text-slate-500">Use the city import above or organizers can submit new listings.</p>
                 </div>
-              ))}
+              ) : (
+                <div className="space-y-3">
+                  {opportunities.map((opp) => (
+                    <div
+                      key={opp.id}
+                      className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-400 uppercase">
+                            {opp.category}
+                          </span>
+                          {opp.verifiedSource && (
+                            <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400 flex items-center gap-1">
+                              <BadgeCheck className="w-3 h-3" />
+                              <span>Verified Source</span>
+                            </span>
+                          )}
+                          <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-400 uppercase">
+                            {opp.status}
+                          </span>
+                          <span className="text-xs text-slate-400">Organiser: {opp.organiser.name}</span>
+                        </div>
+                        <div className="font-display text-sm font-semibold text-white">{opp.title}</div>
+                        <div className="text-xs text-slate-400">
+                          {opp.city} · Deadline: {opp.deadlineISO?.slice(0, 10)}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {opp.status !== 'approved' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              play('success');
+                              onUpdateOpportunityStatus(opp.id, 'approved');
+                              logAction(`Approved listing: ${opp.title}`);
+                              onToast(`Approved listing "${opp.title}"`);
+                            }}
+                            className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/20 px-3 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/30 transition"
+                          >
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Approve</span>
+                          </button>
+                        )}
+                        {opp.status !== 'rejected' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              play('delete');
+                              onUpdateOpportunityStatus(opp.id, 'rejected');
+                              logAction(`Rejected listing: ${opp.title}`);
+                              onToast(`Rejected listing "${opp.title}"`);
+                            }}
+                            className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-400 hover:bg-rose-500/30 transition"
+                          >
+                            <XCircle className="w-3.5 h-3.5" />
+                            <span>Reject</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
             </div>
           </div>
         )}

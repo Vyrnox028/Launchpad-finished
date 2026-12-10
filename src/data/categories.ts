@@ -1,4 +1,5 @@
 import { BadgeDefinition, CityInfo, EventType, InterestCategory, LaunchPerk } from '../types/launchpad';
+import { INDIA_CITIES } from './indiaCities';
 
 export interface CategoryMeta {
   id: InterestCategory;
@@ -177,20 +178,16 @@ export const SUGGESTED_SKILLS: string[] = [
   'Motion Graphics',
 ];
 
-export const CITIES: CityInfo[] = [
-  { name: 'Bengaluru', country: 'India', lat: 12.9716, lng: 77.5946 },
-  { name: 'Mumbai', country: 'India', lat: 19.076, lng: 72.8777 },
-  { name: 'Delhi NCR', country: 'India', lat: 28.6139, lng: 77.209 },
-  { name: 'Hyderabad', country: 'India', lat: 17.385, lng: 78.4867 },
-  { name: 'Pune', country: 'India', lat: 18.5204, lng: 73.8567 },
-  { name: 'Chennai', country: 'India', lat: 13.0827, lng: 80.2707 },
-  { name: 'Kolkata', country: 'India', lat: 22.5726, lng: 88.3639 },
-  { name: 'Singapore', country: 'Singapore', lat: 1.3521, lng: 103.8198 },
-  { name: 'London', country: 'UK', lat: 51.5072, lng: -0.1276 },
-  { name: 'San Francisco', country: 'USA', lat: 37.7749, lng: -122.4194 },
-  { name: 'Berlin', country: 'Germany', lat: 52.52, lng: 13.405 },
-  { name: 'Tokyo', country: 'Japan', lat: 35.6762, lng: 139.6503 },
-];
+export const CITIES: CityInfo[] = INDIA_CITIES.map((city) => ({
+  id: city.id,
+  name: city.name,
+  state: city.state,
+  district: city.district,
+  stateType: city.stateType,
+  country: 'India',
+  lat: city.lat,
+  lng: city.lng,
+}));
 
 export const BADGE_DEFINITIONS: BadgeDefinition[] = [
   {

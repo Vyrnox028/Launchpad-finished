@@ -5,19 +5,19 @@ import {
   ArrowRight,
   Check,
   Lock,
-  MapPin,
   Plus,
   Rocket,
   Search,
   Sparkles,
   X,
 } from 'lucide-react';
-import { CITIES, EVENT_TYPES, INTEREST_CATEGORIES, SUGGESTED_SKILLS } from '../data/categories';
+import { EVENT_TYPES, INTEREST_CATEGORIES, SUGGESTED_SKILLS } from '../data/categories';
 import { useSound } from '../hooks/useSound';
 import { t } from '../i18n/translations';
 import {
   CostPreference,
   EventType,
+  IndiaCity,
   InterestCategory,
   LanguageCode,
   ModePreference,
@@ -25,10 +25,13 @@ import {
 } from '../types/launchpad';
 import { BrandMark } from './BrandMark';
 import { CategoryIcon } from './CategoryIcon';
+import { IndiaLocationPicker } from './IndiaLocationPicker';
 
 interface OnboardingFlowProps {
   initialProfile: UserProfile;
   language: LanguageCode;
+  customCities?: IndiaCity[];
+  onRequestMissingCity?: (payload: { name: string; state: string; district: string }) => Promise<boolean>;
   onComplete: (updated: UserProfile) => void;
   onBackToWelcome: () => void;
 }
@@ -36,6 +39,8 @@ interface OnboardingFlowProps {
 export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   initialProfile,
   language,
+  customCities = [],
+  onRequestMissingCity,
   onComplete,
   onBackToWelcome,
 }) => {
@@ -52,22 +57,13 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   const [mode, setMode] = useState<ModePreference>(initialProfile.preferences.mode);
   const [cost, setCost] = useState<CostPreference>(initialProfile.preferences.cost);
   const [city, setCity] = useState(initialProfile.city);
-  const [citySearch, setCitySearch] = useState('');
+  const [stateName, setStateName] = useState(initialProfile.state || '');
 
   const filteredSkills = useMemo(() => {
     const q = skillQuery.trim().toLowerCase();
     const all = Array.from(new Set([...SUGGESTED_SKILLS, ...skills]));
     return q ? all.filter((s) => s.toLowerCase().includes(q)) : all;
   }, [skillQuery, skills]);
-
-  const filteredCities = useMemo(() => {
-    const q = citySearch.trim().toLowerCase();
-    return q
-      ? CITIES.filter(
-          (c) => c.name.toLowerCase().includes(q) || c.country.toLowerCase().includes(q)
-        )
-      : CITIES;
-  }, [citySearch]);
 
   const toggleInterest = (cat: InterestCategory, ev?: React.MouseEvent) => {
     const exists = interests.includes(cat);
@@ -134,6 +130,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
       interests: interests.length > 0 ? interests : ['Tech', 'Design'],
       skills,
       city,
+      state: stateName || initialProfile.state,
       preferences: {
         eventTypes,
         mode,
@@ -483,45 +480,22 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                     </div>
                   </div>
 
-                  {/* City Searchable Selector */}
+                  {/* All-India Searchable Location Selector */}
                   <div>
-                    <label
-                      htmlFor="city-search"
-                      className="text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]"
-                    >
-                      {language === 'hi' ? 'आपका शहर चुनें' : 'Choose your city'}
-                    </label>
-                    <div className="relative mt-2">
-                      <MapPin className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2DD4BF]" />
-                      <input
-                        id="city-search"
-                        type="text"
-                        value={citySearch}
-                        onChange={(e) => setCitySearch(e.target.value)}
-                        placeholder={`Selected: ${city} — type to filter cities...`}
-                        className="w-full min-h-[44px] rounded-xl border border-slate-900/15 bg-white pl-10 pr-4 text-sm text-[#0F172A] focus:border-[#0EA5E9] focus:outline-none dark:border-slate-700/90 dark:bg-white/5 dark:text-[#F8FAFC]"
-                      />
-                    </div>
-                    <div className="mt-2.5 grid grid-cols-2 sm:grid-cols-4 gap-2 max-h-40 overflow-y-auto pr-1">
-                      {filteredCities.map((c) => {
-                        const selected = city === c.name;
-                        return (
-                          <button
-                            key={c.name}
-                            type="button"
-                            onClick={() => setCity(c.name)}
-                            className={`min-h-[42px] rounded-xl border px-3 py-2 text-left text-xs font-medium transition ${
-                              selected
-                                ? 'border-[#2DD4BF] bg-[#2DD4BF]/15 text-[#0D9488] dark:text-[#2DD4BF]'
-                                : 'border-slate-200/90 bg-white/70 text-[#0F172A] dark:border-slate-800/90 dark:bg-white/[0.04] dark:text-slate-200'
-                            }`}
-                          >
-                            <div className="font-semibold truncate">{c.name}</div>
-                            <div className="text-[11px] opacity-70 truncate">{c.country}</div>
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <IndiaLocationPicker
+                      label={language === 'hi' ? 'आपका शहर चुनें (भारत)' : 'Choose your city in India'}
+                      value={city}
+                      selectedMode={city === 'Online' ? 'online' : 'city'}
+                      allowAnywhere={false}
+                      allowOnline={true}
+                      customCities={customCities}
+                      onRequestMissingCity={onRequestMissingCity}
+                      onPlayClick={() => play('tap')}
+                      onSelect={(sel) => {
+                        setCity(sel.city || 'Bengaluru');
+                        setStateName(sel.state || '');
+                      }}
+                    />
                   </div>
                 </div>
               )}

@@ -25,7 +25,6 @@ import {
 } from 'lucide-react';
 import {
   BADGE_DEFINITIONS,
-  CITIES,
   EVENT_TYPES,
   INTEREST_CATEGORIES,
 } from '../data/categories';
@@ -38,12 +37,14 @@ import { LANGUAGE_OPTIONS, t } from '../i18n/translations';
 import {
   AccessibilitySettings,
   EventType,
+  IndiaCity,
   InterestCategory,
   LanguageCode,
   OpportunityMatch,
   RegistrationRecord,
   UserProfile,
 } from '../types/launchpad';
+import { IndiaLocationPicker } from './IndiaLocationPicker';
 
 interface ProfileViewProps {
   profile: UserProfile;
@@ -66,6 +67,10 @@ interface ProfileViewProps {
   onReferralCopied?: () => void;
   onSimulateFriendJoin?: () => void;
   onToast: (msg: string) => void;
+  customCities?: IndiaCity[];
+  onRequestMissingCity?: (payload: { name: string; state: string; district: string }) => Promise<boolean>;
+  isAuthenticated?: boolean;
+  onRequireAuth?: () => void;
 }
 
 export const ProfileView: React.FC<ProfileViewProps> = ({
@@ -87,6 +92,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   onReferralCopied,
   onSimulateFriendJoin,
   onToast,
+  customCities = [],
+  onRequestMissingCity,
+  isAuthenticated = true,
+  onRequireAuth,
 }) => {
   const { resolvedTheme, toggleDaybreakWithReveal } = useSettings();
   const { play } = useSound();
@@ -598,25 +607,27 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             />
           </div>
 
-          <div>
-            <label htmlFor="prof-city" className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]">
-              Home City
-            </label>
-            <select
-              id="prof-city"
+          <div className="sm:col-span-2">
+            <IndiaLocationPicker
+              label="Home City / Town (India)"
               value={profile.city}
-              onChange={(e) => {
-                play('tap');
-                onUpdateProfile({ ...profile, city: e.target.value });
+              selectedMode={profile.city === 'Online' ? 'online' : 'city'}
+              allowAnywhere={false}
+              allowOnline={false}
+              customCities={customCities}
+              isAuthenticated={isAuthenticated}
+              onRequireAuth={onRequireAuth}
+              onRequestMissingCity={onRequestMissingCity}
+              onPlayClick={() => play('tap')}
+              onSelect={(sel) => {
+                onUpdateProfile({
+                  ...profile,
+                  city: sel.city,
+                  state: sel.state || profile.state,
+                });
+                onToast(`Updated home city to ${sel.city}`);
               }}
-              className="mt-1.5 w-full min-h-[42px] rounded-xl border border-slate-900/15 bg-white px-3 text-sm text-[#0F172A] dark:border-slate-700/90 dark:bg-[#0F172A] dark:text-[#F8FAFC]"
-            >
-              {CITIES.map((c) => (
-                <option key={c.name} value={c.name}>
-                  {c.name}
-                </option>
-              ))}
-            </select>
+            />
           </div>
 
           <div>

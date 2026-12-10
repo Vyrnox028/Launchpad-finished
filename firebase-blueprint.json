@@ -9,6 +9,7 @@
         "name": { "type": "string", "minLength": 1, "maxLength": 80 },
         "username": { "type": "string", "minLength": 2, "maxLength": 40, "pattern": "^[a-zA-Z0-9_\\.\\-]+$" },
         "city": { "type": "string", "minLength": 1, "maxLength": 60 },
+        "state": { "type": "string", "maxLength": 80 },
         "bio": { "type": "string", "maxLength": 400 },
         "role": { "type": "string", "enum": ["user", "organiser", "admin"] },
         "rank": { "type": "string", "maxLength": 32 },
@@ -88,12 +89,34 @@
     },
     "PaidOpportunity": {
       "title": "PaidOpportunity",
-      "description": "Marketplace opportunity listing including paid categories and organiser escrow budget.",
+      "description": "Firestore-backed opportunity listing with required official URLs, moderation status, deadline, and optional escrow metadata.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "organiserId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "organiserName": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "summary": { "type": "string", "maxLength": 260 },
+        "description": { "type": "string", "minLength": 10, "maxLength": 4000 },
+        "category": { "type": "string", "maxLength": 40 },
+        "eventType": { "type": "string", "enum": ["workshop", "hackathon", "internship", "competition", "meetup", "volunteering"] },
+        "mode": { "type": "string", "enum": ["online", "in-person"] },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "district": { "type": "string", "maxLength": 80 },
+        "venue": { "type": "string", "maxLength": 160 },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "dateISO": { "type": "string", "maxLength": 40 },
+        "deadlineISO": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "postedAtISO": { "type": "string", "maxLength": 40 },
+        "applyLink": { "type": "string", "minLength": 8, "maxLength": 500, "pattern": "^https?://.*$" },
+        "sourceUrl": { "type": "string", "minLength": 8, "maxLength": 500, "pattern": "^https?://.*$" },
+        "contactEmail": { "type": "string", "maxLength": 160 },
+        "isFree": { "type": "boolean" },
+        "priceLabel": { "type": "string", "maxLength": 60 },
+        "isPaidOpportunity": { "type": "boolean" },
         "paidCategory": {
           "type": "string",
           "enum": [
@@ -110,10 +133,83 @@
         "escrowBudgetInr": { "type": "number" },
         "commissionPct": { "type": "number" },
         "paymentStatus": { "type": "string", "enum": ["Open", "Escrow Funded", "Booking Required", "Released"] },
+        "requiredSkills": { "type": "array" },
+        "totalSpots": { "type": "number" },
+        "registeredCount": { "type": "number" },
+        "viewsCount": { "type": "number" },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected", "expired"] },
+        "rejectionReason": { "type": "string", "maxLength": 400 },
+        "verifiedSource": { "type": "boolean" },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
-      "required": ["id", "organiserId", "title", "paidAmountInr", "paymentStatus", "createdAt", "updatedAt"]
+      "required": [
+        "id",
+        "organiserId",
+        "organiserName",
+        "createdBy",
+        "title",
+        "eventType",
+        "mode",
+        "city",
+        "description",
+        "deadlineISO",
+        "applyLink",
+        "sourceUrl",
+        "status",
+        "verifiedSource",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IndiaCity": {
+      "title": "IndiaCity",
+      "description": "Indian city, town, or district entry across all 28 states and 8 union territories.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 1, "maxLength": 100 },
+        "stateType": { "type": "string", "enum": ["state", "ut"] },
+        "lat": { "type": "number" },
+        "lng": { "type": "number" },
+        "slug": { "type": "string", "minLength": 1, "maxLength": 140 },
+        "source": { "type": "string", "maxLength": 120 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "state", "district", "stateType", "lat", "lng", "slug", "createdAt"]
+    },
+    "CityRequest": {
+      "title": "CityRequest",
+      "description": "User-submitted missing Indian city request awaiting admin approval.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "state": { "type": "string", "minLength": 2, "maxLength": 80 },
+        "district": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "requestedBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "requestedByName": { "type": "string", "maxLength": 80 },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "name", "state", "district", "requestedBy", "status", "createdAt", "updatedAt"]
+    },
+    "CityAlert": {
+      "title": "CityAlert",
+      "description": "Notification opt-in for when new opportunities are posted in a city.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "userId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "maxLength": 160 },
+        "city": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "userId", "email", "city", "createdAt"]
     },
     "WalletTransaction": {
       "title": "WalletTransaction",
@@ -280,6 +376,18 @@
     "/feedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/FeedbackItem" },
       "description": "Submitted product feedback records."
+    },
+    "/cities/{cityId}": {
+      "schema": { "$ref": "#/entities/IndiaCity" },
+      "description": "Open-licensed Indian cities, districts, and towns across all 28 states and 8 union territories."
+    },
+    "/cityRequests/{requestId}": {
+      "schema": { "$ref": "#/entities/CityRequest" },
+      "description": "User-submitted missing city proposals pending admin verification."
+    },
+    "/cityAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/CityAlert" },
+      "description": "User opt-in alerts for new listings in specific cities."
     }
   }
 }

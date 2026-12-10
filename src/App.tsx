@@ -83,12 +83,16 @@ import {
   INITIAL_WITHDRAWAL_REQUESTS,
   pointsToCurrencyInr,
 } from './data/earningData';
-import { INITIAL_OPPORTUNITIES } from './data/opportunities';
 import { INITIAL_ORGANISER_APPLICANTS } from './data/socialData';
 import { auth, testFirestoreConnection } from './firebase';
 import { useSound } from './hooks/useSound';
 import { t } from './i18n/translations';
 import {
+  batchImportIndiaCitiesToFirestore,
+  createOpportunityInFirestore,
+  fetchApprovedOpportunities,
+  fetchRealAdminStats,
+  moderateOpportunityInFirestore,
   saveEconomyConfigToFirestore,
   saveMentorBookingToFirestore,
   saveOrganiserInvoiceToFirestore,
@@ -294,6 +298,7 @@ function AppShell({
       portfolio: 'Public Portfolio | Launchpad',
       organiser: 'Organiser Studio, Escrow & Analytics | Launchpad',
       settings: 'Settings & Sound Lab | Launchpad',
+      city: 'City Local Hub & Opportunities | Launchpad',
       'not-found': 'Page Not Found | Launchpad',
     };
     document.title = titles[activePage] || 'Launchpad — Opportunity Discovery';
@@ -497,9 +502,19 @@ function AppShell({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [onboardingScreen, play, toggleMute, settings.sound.muted, showToast, navigateTo]);
 
-  // Combine built-in + custom opportunities and apply live registration count updates
+  const [firestoreOpportunities, setFirestoreOpportunities] = useState<Opportunity[]>([]);
+
+  useEffect(() => {
+    void fetchApprovedOpportunities()
+      .then((opps) => {
+        if (opps) setFirestoreOpportunities(opps);
+      })
+      .catch(() => {});
+  }, [firebaseUser]);
+
+  // Combine Firestore approved + custom opportunities and apply live registration count updates
   const allOpportunities = useMemo(() => {
-    const combined = [...state.customOpportunities, ...INITIAL_OPPORTUNITIES];
+    const combined = [...state.customOpportunities, ...firestoreOpportunities];
     const regCounts = new Map<string, number>();
     state.registrations.forEach((r) => {
       if (r.status !== 'cancelled') {
@@ -508,9 +523,9 @@ function AppShell({
     });
     return combined.map((o) => ({
       ...o,
-      registeredCount: o.registeredCount + (regCounts.get(o.id) || 0),
+      registeredCount: (o.registeredCount || 0) + (regCounts.get(o.id) || 0),
     }));
-  }, [state.customOpportunities, state.registrations]);
+  }, [state.customOpportunities, firestoreOpportunities, state.registrations]);
 
   const allMatches = useMemo(() => {
     const dismissed = new Set(state.dismissedIds);

@@ -123,6 +123,7 @@ export type ActivePage =
   | 'rewards'
   | 'ambassador'
   | 'admin'
+  | 'city'
   | 'help'
   | 'feedback'
   | 'legal'
@@ -146,10 +147,62 @@ export interface LaunchPerk {
 }
 
 export interface CityInfo {
+  id?: string;
   name: string;
+  state?: string;
+  district?: string;
+  stateType?: 'state' | 'ut';
   country: string;
   lat: number;
   lng: number;
+}
+
+export interface IndiaCity {
+  id: string;
+  name: string;
+  state: string;
+  district: string;
+  stateType: 'state' | 'ut';
+  lat: number;
+  lng: number;
+  slug: string;
+  source?: string;
+}
+
+export type LocationSelectionMode = 'city' | 'anywhere' | 'online';
+
+export interface CityRequest {
+  id: string;
+  name: string;
+  state: string;
+  district: string;
+  requestedBy: string;
+  requestedByName?: string;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAtISO: string;
+}
+
+export interface CityAlert {
+  id: string;
+  userId: string;
+  email: string;
+  city: string;
+  state?: string;
+  createdAtISO: string;
+}
+
+export type OpportunityStatus = 'pending' | 'approved' | 'rejected' | 'expired';
+
+export interface AdminRealStats {
+  totalUsers: number;
+  totalListings: number;
+  approvedListings: number;
+  pendingListings: number;
+  rejectedListings: number;
+  expiredListings: number;
+  totalCities: number;
+  pendingCityRequests: number;
+  openReports: number;
 }
 
 export interface PrivacySettings {
@@ -282,6 +335,7 @@ export interface UserProfile {
   email: string;
   phone: string;
   city: string;
+  state?: string;
   bio: string;
   avatarId: string;
   customAvatarDataUrl?: string;
@@ -374,12 +428,21 @@ export interface Opportunity {
   eventType: EventType;
   mode: EventMode;
   city: string;
+  state?: string;
+  district?: string;
   venue: string;
   lat: number;
   lng: number;
   dateISO: string;
   deadlineISO: string;
   postedAtISO: string;
+  applyLink?: string;
+  sourceUrl?: string;
+  contactEmail?: string;
+  status?: OpportunityStatus;
+  rejectionReason?: string;
+  verifiedSource?: boolean;
+  createdBy?: string;
   isFree: boolean;
   priceAmount?: number;
   priceLabel: string;

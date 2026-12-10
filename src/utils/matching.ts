@@ -1,7 +1,5 @@
-import { CITIES } from '../data/categories';
+import { resolveIndiaCity } from '../data/indiaCities';
 import { Opportunity, OpportunityMatch, UserProfile, UserRank } from '../types/launchpad';
-
-const CITY_LOOKUP = new Map(CITIES.map((c) => [c.name.toLowerCase(), c]));
 
 export function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const toRad = (deg: number) => (deg * Math.PI) / 180;
@@ -73,12 +71,11 @@ export function scoreOpportunity(opp: Opportunity, profile: UserProfile): Opport
   }
 
   // 3. City & Distance (15 pts)
-  const userCityObj = CITY_LOOKUP.get(profile.city.toLowerCase());
+  const userCityObj = resolveIndiaCity(profile.city);
   let distanceKm: number | null = null;
   let cityPts = 6;
 
-  if (userCityObj) {
-    // Deterministic small local offset for same-city venue realism
+  if (userCityObj && opp.lat && opp.lng) {
     const rawDist = haversineKm(userCityObj.lat, userCityObj.lng, opp.lat, opp.lng);
     distanceKm = Math.max(1, Math.round(rawDist));
   }
