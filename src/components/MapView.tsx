@@ -1,20 +1,23 @@
 import React, { useEffect, useRef } from 'react';
 import L from 'leaflet';
 import 'leaflet/dist/leaflet.css';
-import { CATEGORY_MAP, CITIES } from '../data/categories';
+import { CATEGORY_MAP } from '../data/categories';
+import { resolveIndiaCity } from '../data/indiaCities';
 import { useSettings } from '../context/SettingsContext';
 import { useSound } from '../hooks/useSound';
-import { OpportunityMatch } from '../types/launchpad';
+import { IndiaCity, OpportunityMatch } from '../types/launchpad';
 
 interface MapViewProps {
   matches: OpportunityMatch[];
   selectedCity: string;
+  customCities?: IndiaCity[];
   onSelectOpportunity: (id: string) => void;
 }
 
 export const MapView: React.FC<MapViewProps> = ({
   matches,
   selectedCity,
+  customCities = [],
   onSelectOpportunity,
 }) => {
   const { themeDef, settings } = useSettings();
@@ -161,15 +164,15 @@ export const MapView: React.FC<MapViewProps> = ({
       marker.addTo(group);
     });
 
-    if (selectedCity !== 'All') {
-      const cityObj = CITIES.find((c) => c.name === selectedCity);
+    if (selectedCity !== 'All' && selectedCity.toLowerCase() !== 'online') {
+      const cityObj = resolveIndiaCity(selectedCity, customCities);
       if (cityObj) {
         map.flyTo([cityObj.lat, cityObj.lng], 11, { duration: 0.7 });
       }
     } else if (matches.length > 0) {
       map.flyTo([20.5937, 78.9629], 4, { duration: 0.7 });
     }
-  }, [matches, selectedCity, onSelectOpportunity, settings.appearance.accentColor, themeDef, play]);
+  }, [matches, selectedCity, customCities, onSelectOpportunity, settings.appearance.accentColor, themeDef, play]);
 
   return (
     <div className="glass-surface overflow-hidden rounded-3xl border border-slate-200/90 bg-white/80 shadow-lg dark:border-slate-800/90 dark:bg-slate-900/70">

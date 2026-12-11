@@ -305,6 +305,7 @@
       "properties": {
         "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "reporterUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityId": { "type": "string", "maxLength": 128 },
         "targetRef": { "type": "string", "minLength": 1, "maxLength": 120 },
         "category": { "type": "string", "minLength": 2, "maxLength": 48 },
         "details": { "type": "string", "minLength": 5, "maxLength": 1000 },
@@ -312,6 +313,32 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "reporterUid", "targetRef", "category", "details", "status", "createdAt"]
+    },
+    "UserNotification": {
+      "title": "UserNotification",
+      "description": "Per-user persisted notification for listing moderation outcomes and event updates.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "type": { "type": "string", "enum": ["registration", "reminder", "match", "badge", "message"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "opportunityId": { "type": "string", "maxLength": 128 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "type", "title", "body", "read", "createdAt"]
+    },
+    "PlatformSettings": {
+      "title": "PlatformSettings",
+      "description": "Platform-level commission rate and organiser subscription tier settings.",
+      "type": "object",
+      "properties": {
+        "platformCommissionPct": { "type": "number" },
+        "commissionRatePct": { "type": "number" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["platformCommissionPct", "updatedAt"]
     },
     "FeedbackItem": {
       "title": "FeedbackItem",
@@ -337,6 +364,10 @@
       "schema": { "$ref": "#/entities/UserPrivateInfo" },
       "description": "Owner-only and admin-only PII, device ID, and daily/monthly cap state."
     },
+    "/users/{userId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/UserNotification" },
+      "description": "Per-user persisted notifications for approvals, rejections, and event updates."
+    },
     "/admins/{userId}": {
       "schema": { "$ref": "#/entities/AdminEntry" },
       "description": "Verified platform administrator records."
@@ -344,6 +375,10 @@
     "/config/economy": {
       "schema": { "$ref": "#/entities/EconomyConfig" },
       "description": "Admin-managed economy rates, caps, and commission settings."
+    },
+    "/settings/{settingId}": {
+      "schema": { "$ref": "#/entities/PlatformSettings" },
+      "description": "Platform settings including mirrored commission rate and plan configurations."
     },
     "/opportunities/{opportunityId}": {
       "schema": { "$ref": "#/entities/PaidOpportunity" },
@@ -371,7 +406,7 @@
     },
     "/reports/{reportId}": {
       "schema": { "$ref": "#/entities/AbuseReport" },
-      "description": "Submitted trust, abuse, and contact reports."
+      "description": "Submitted trust, abuse, and listing reports."
     },
     "/feedback/{feedbackId}": {
       "schema": { "$ref": "#/entities/FeedbackItem" },

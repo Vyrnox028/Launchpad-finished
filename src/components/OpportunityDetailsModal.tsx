@@ -79,8 +79,6 @@ interface OpportunityDetailsModalProps {
   onToast: (msg: string) => void;
 }
 
-const GOING_AVATARS = ['AR', 'PK', 'DN', 'ZM', 'KR'];
-
 export const OpportunityDetailsModal: React.FC<OpportunityDetailsModalProps> = ({
   match,
   allMatches,
@@ -268,6 +266,17 @@ export const OpportunityDetailsModal: React.FC<OpportunityDetailsModalProps> = (
                     · {formatCurrencyAmount(opportunity.paidAmountInr, currency)}
                   </span>
                 )}
+                {opportunity.verifiedSource && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-emerald-400/20 border border-emerald-400/40 px-2 py-0.5 text-[11px] font-bold text-emerald-200">
+                    <ShieldCheck className="w-3 h-3" />
+                    Verified source
+                  </span>
+                )}
+                {opportunity.status && opportunity.status !== 'approved' && (
+                  <span className="rounded-md bg-amber-400/20 border border-amber-400/40 px-2 py-0.5 text-[11px] font-bold text-amber-200 capitalize">
+                    {opportunity.status === 'pending' ? 'Pending approval' : opportunity.status}
+                  </span>
+                )}
                 {opportunity.paymentStatus && (
                   <span className="rounded-md bg-white/20 px-2 py-0.5 text-[11px] font-bold text-white">
                     {opportunity.paymentStatus}
@@ -387,32 +396,19 @@ export const OpportunityDetailsModal: React.FC<OpportunityDetailsModalProps> = (
                 </button>
               </div>
 
-              {/* Going Avatar Stack */}
+              {/* Real Registered Count & Report Action */}
               <div className="flex items-center gap-2 text-xs text-slate-900/70 dark:text-[#94A3B8]">
-                <div className="flex -space-x-2">
-                  {GOING_AVATARS.map((init, i) => (
-                    <span
-                      key={init}
-                      className="flex h-7 w-7 items-center justify-center rounded-full border-2 border-[#F8FAFC] dark:border-[#070B14] text-[10px] font-bold text-white"
-                      style={{
-                        background:
-                          i % 2 === 0
-                            ? 'linear-gradient(135deg,#7C3AED,#EC4899)'
-                            : 'linear-gradient(135deg,#0EA5E9,#2DD4BF)',
-                      }}
-                    >
-                      {init}
-                    </span>
-                  ))}
-                </div>
-                <span>+{Math.max(5, opportunity.registeredCount - 5)} going</span>
+                <span className="inline-flex items-center gap-1.5 font-mono-tabular font-semibold text-[#0F172A] dark:text-[#F8FAFC]">
+                  <Users className="w-3.5 h-3.5 text-[#22D3EE]" />
+                  <span>{opportunity.registeredCount} going</span>
+                </span>
                 <button
                   type="button"
                   onClick={() => setShowReportForm((v) => !v)}
-                  className="ml-2 inline-flex items-center gap-1 text-slate-900/55 hover:text-rose-500 dark:text-[#94A3B8]"
+                  className="ml-2 inline-flex items-center gap-1 text-slate-900/65 hover:text-rose-500 dark:text-[#94A3B8] font-medium"
                 >
                   <Flag className="w-3.5 h-3.5" />
-                  <span>{isReported ? 'Reported' : 'Report'}</span>
+                  <span>{isReported ? 'Reported' : 'Report this listing'}</span>
                 </button>
               </div>
             </div>
@@ -722,14 +718,53 @@ export const OpportunityDetailsModal: React.FC<OpportunityDetailsModalProps> = (
               </div>
             )}
 
-            {/* Description & Requirements */}
+            {/* Description, Source Links & Requirements */}
             <div className="space-y-3">
+              {opportunity.status === 'rejected' && opportunity.rejectionReason && (
+                <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-700 dark:text-rose-300">
+                  <strong>Rejection reason:</strong> {opportunity.rejectionReason}
+                </div>
+              )}
               <h2 className="font-display text-lg font-bold text-[#0F172A] dark:text-[#F8FAFC]">
                 About this opportunity
               </h2>
               <p className="text-sm leading-relaxed text-slate-900/80 dark:text-slate-300">
                 {opportunity.description}
               </p>
+              {(opportunity.applyLink || opportunity.sourceUrl || opportunity.contactEmail) && (
+                <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
+                  {opportunity.applyLink && (
+                    <a
+                      href={opportunity.applyLink}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="aurora-cta-bg inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 font-semibold text-white hover:brightness-110"
+                    >
+                      <span>Official Apply Link</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  {opportunity.sourceUrl && (
+                    <a
+                      href={opportunity.sourceUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/15 bg-white px-3 py-2 font-semibold text-[#0F172A] hover:border-[#22D3EE] dark:border-white/15 dark:bg-white/5 dark:text-[#F8FAFC]"
+                    >
+                      <span>Verified Source URL</span>
+                      <ExternalLink className="w-3.5 h-3.5" />
+                    </a>
+                  )}
+                  {opportunity.contactEmail && (
+                    <a
+                      href={`mailto:${opportunity.contactEmail}`}
+                      className="inline-flex items-center gap-1.5 rounded-xl border border-slate-900/15 bg-white px-3 py-2 font-medium text-slate-700 dark:border-white/15 dark:bg-white/5 dark:text-slate-300"
+                    >
+                      <span>Contact: {opportunity.contactEmail}</span>
+                    </a>
+                  )}
+                </div>
+              )}
               {opportunity.requirements.length > 0 && (
                 <ul className="space-y-1.5 pt-1">
                   {opportunity.requirements.map((req) => (

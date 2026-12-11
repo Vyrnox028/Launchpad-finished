@@ -85,36 +85,57 @@ function timestampToIso(val: unknown, fallbackISO?: string): string {
 export async function syncUserProfileToFirestore(
   user: FirebaseUser,
   profile: UserProfile
-): Promise<{ role: UserRole; points: number } | void> {
+): Promise<{
+  role: UserRole;
+  points: number;
+  dailyPoints: number;
+  dailyDate: string;
+  rank?: UserRank;
+  verified?: boolean;
+}> {
   const uid = user.uid;
   const userEmail = (user.email || profile.email || '').toLowerCase().trim();
-  const isAdminEmail = userEmail === 'vyrnox028@gmail.com';
   const publicPath = `users/${uid}`;
   const privatePath = `users/${uid}/private/info`;
+  const todayKey = new Date().toISOString().slice(0, 10);
 
   try {
     const userRef = doc(db, 'users', uid);
-    const existingPublic = await getDoc(userRef);
+    const walletRef = doc(db, 'wallets', uid);
+    const [existingPublic, existingWallet] = await Promise.all([
+      getDoc(userRef),
+      getDoc(walletRef),
+    ]);
+
+    const walletData = existingWallet.exists() ? existingWallet.data() : null;
+    const walletPoints =
+      walletData && typeof walletData.points === 'number' ? walletData.points : 0;
+    const walletDailyDate =
+      walletData && typeof walletData.dailyDate === 'string'
+        ? walletData.dailyDate
+        : todayKey;
+    const walletDailyPoints =
+      walletData && walletDailyDate === todayKey && typeof walletData.dailyPoints === 'number'
+        ? walletData.dailyPoints
+        : 0;
+
     const safeUsername =
       sanitizeText(profile.username || 'launchpad_user', 40).replace(/[^a-zA-Z0-9_.-]/g, '') ||
       `user_${uid.slice(0, 6)}`;
     const resolvedCity = resolveIndiaCity(profile.city || '');
 
     if (!existingPublic.exists()) {
-      const initialRole: UserRole = isAdminEmail ? 'admin' : 'user';
+      const initialRole: UserRole = 'user';
       const initialDoc = {
         uid,
-        name: sanitizeText(profile.name || user.displayName || userEmail.split('@')[0] || 'Builder', 80),
+        name: sanitizeText(profile.name || user.displayName || userEmail.split('@')[0] || 'Builder', 80) || 'Builder',
         email: userEmail,
         username: safeUsername.length >= 2 ? safeUsername : `${safeUsername}_lp`,
         city: sanitizeText(profile.city || 'Bengaluru', 60),
         state: sanitizeText(profile.state || resolvedCity?.state || '', 80),
         bio: sanitizeMultilineText(profile.bio || '', 400),
         role: initialRole,
-        rank: sanitizeText(profile.rank || 'Pathfinder', 32),
         college: sanitizeText(profile.college || 'Independent Builder', 120),
-        points: 0,
-        pendingPoints: 0,
         streakDays: Math.max(0, Math.round(profile.streakDays || 0)),
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp(),
@@ -128,9 +149,9 @@ export async function syncUserProfileToFirestore(
           email: userEmail,
           phone: sanitizeText(profile.phone || '', 32),
           deviceId: getOrCreateDeviceId(),
-          dailyEarnedPts: 0,
+          dailyEarnedPts: walletDailyPoints,
           monthlyEarnedPts: 0,
-          lastAccrualDate: new Date().toISOString().slice(0, 10),
+          lastAccrualDate: todayKey,
           profileBonusClaimed: false,
           referralClaimed: false,
           accountFrozen: false,
@@ -139,24 +160,31 @@ export async function syncUserProfileToFirestore(
         { merge: true }
       );
 
-      return { role: initialRole, points: 0 };
+      return {
+        role: initialRole,
+        points: walletPoints,
+        dailyPoints: walletDailyPoints,
+        dailyDate: todayKey,
+      };
     } else {
       const existingData = existingPublic.data();
-      const currentRole: UserRole = isAdminEmail ? 'admin' : (existingData?.role || 'user');
-      const currentPoints = typeof existingData?.points === 'number' ? existingData.points : 0;
+      const currentRole: UserRole =
+        existingData?.role === 'admin'
+          ? 'admin'
+          : existingData?.role === 'organiser'
+            ? 'organiser'
+            : 'user';
 
       await setDoc(
         userRef,
         {
-          name: sanitizeText(profile.name || user.displayName || existingData?.name || 'Builder', 80),
+          name: sanitizeText(profile.name || user.displayName || existingData?.name || 'Builder', 80) || 'Builder',
           email: userEmail,
           username: existingData?.username || safeUsername,
           city: sanitizeText(profile.city || existingData?.city || 'Bengaluru', 60),
           state: sanitizeText(profile.state || existingData?.state || resolvedCity?.state || '', 80),
           bio: sanitizeMultilineText(profile.bio || existingData?.bio || '', 400),
           college: sanitizeText(profile.college || existingData?.college || 'Independent Builder', 120),
-          role: currentRole,
-          points: currentPoints,
           updatedAt: serverTimestamp(),
         },
         { merge: true }
@@ -174,7 +202,14 @@ export async function syncUserProfileToFirestore(
         { merge: true }
       );
 
-      return { role: currentRole, points: currentPoints };
+      return {
+        role: currentRole,
+        points: walletPoints,
+        dailyPoints: walletDailyPoints,
+        dailyDate: todayKey,
+        rank: typeof existingData?.rank === 'string' ? (existingData.rank as UserRank) : undefined,
+        verified: typeof existingData?.verified === 'boolean' ? existingData.verified : undefined,
+      };
     }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${publicPath} | ${privatePath}`);
@@ -182,23 +217,34 @@ export async function syncUserProfileToFirestore(
 }
 
 export async function saveEconomyConfigToFirestore(config: EconomyConfig): Promise<void> {
-  const path = 'config/economy';
+  const path = 'config/economy | settings/platform';
   try {
-    await setDoc(doc(db, 'config', 'economy'), {
-      dailyLoginPts: config.dailyLoginPts,
-      missionMinPts: config.missionMinPts,
-      missionMaxPts: config.missionMaxPts,
-      eventAttendancePts: config.eventAttendancePts,
-      profileCompletedPts: config.profileCompletedPts,
-      referralBonusPts: config.referralBonusPts,
-      dailyActivityCapPts: config.dailyActivityCapPts,
-      monthlyActivityCapPts: config.monthlyActivityCapPts,
-      minWithdrawalPts: config.minWithdrawalPts,
-      pointsPerTenInr: config.pointsPerTenInr,
-      platformCommissionPct: config.platformCommissionPct,
-      totalPointsIssued: config.totalPointsIssued,
-      updatedAt: serverTimestamp(),
-    });
+    await Promise.all([
+      setDoc(doc(db, 'config', 'economy'), {
+        dailyLoginPts: config.dailyLoginPts,
+        missionMinPts: config.missionMinPts,
+        missionMaxPts: config.missionMaxPts,
+        eventAttendancePts: config.eventAttendancePts,
+        profileCompletedPts: config.profileCompletedPts,
+        referralBonusPts: config.referralBonusPts,
+        dailyActivityCapPts: config.dailyActivityCapPts,
+        monthlyActivityCapPts: config.monthlyActivityCapPts,
+        minWithdrawalPts: config.minWithdrawalPts,
+        pointsPerTenInr: config.pointsPerTenInr,
+        platformCommissionPct: config.platformCommissionPct,
+        totalPointsIssued: config.totalPointsIssued,
+        updatedAt: serverTimestamp(),
+      }),
+      setDoc(
+        doc(db, 'settings', 'platform'),
+        {
+          platformCommissionPct: config.platformCommissionPct,
+          commissionRatePct: config.platformCommissionPct,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      ),
+    ]);
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, path);
   }
@@ -305,7 +351,7 @@ export async function submitAbuseReportToFirestore(
   if (!isValidDocumentId(report.id)) return;
   const path = `reports/${report.id}`;
   try {
-    await setDoc(doc(db, 'reports', report.id), {
+    const payload: Record<string, unknown> = {
       id: report.id,
       reporterUid: uid,
       targetRef: sanitizeText(report.targetRef, 120),
@@ -313,7 +359,11 @@ export async function submitAbuseReportToFirestore(
       details: sanitizeMultilineText(report.details, 1000),
       status: 'open',
       createdAt: serverTimestamp(),
-    });
+    };
+    if (report.opportunityId && isValidDocumentId(report.opportunityId)) {
+      payload.opportunityId = report.opportunityId;
+    }
+    await setDoc(doc(db, 'reports', report.id), payload);
   } catch (error) {
     handleFirestoreError(error, OperationType.CREATE, path);
   }
@@ -457,6 +507,7 @@ export async function fetchApprovedOpportunities(): Promise<Opportunity[]> {
     );
     return snap.docs
       .map((docSnap) => mapFirestoreDocToOpportunity(docSnap.data(), docSnap.id))
+      .filter((opp) => !isOpportunityExpired(opp))
       .sort((a, b) => new Date(b.postedAtISO).getTime() - new Date(a.postedAtISO).getTime());
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, 'opportunities');
@@ -918,7 +969,7 @@ export async function fetchRealMembersFromFirestore(city?: string): Promise<Fire
   try {
     const q = city
       ? query(collection(db, 'users'), where('city', '==', city), limit(60))
-      : query(collection(db, 'users'), orderBy('points', 'desc'), limit(60));
+      : query(collection(db, 'users'), limit(60));
     const snap = await getDocs(q);
     return snap.docs
       .map((d) => {
@@ -991,6 +1042,7 @@ export async function fetchReportsForAdmin(): Promise<AbuseReport[]> {
         const data = d.data();
         return {
           id: d.id,
+          opportunityId: typeof data.opportunityId === 'string' ? data.opportunityId : undefined,
           targetRef: String(data.targetRef || ''),
           category: String(data.category || 'Spam'),
           details: String(data.details || ''),
@@ -1128,54 +1180,139 @@ export async function fetchInvoicesFromFirestore(
 
 export async function fetchEconomyConfigFromFirestore(): Promise<EconomyConfig> {
   try {
-    const snap = await getDoc(doc(db, 'config', 'economy'));
-    if (snap.exists()) {
-      const d = snap.data();
-      return {
-        dailyLoginPts: Number(d.dailyLoginPts ?? DEFAULT_ECONOMY_CONFIG.dailyLoginPts),
-        missionMinPts: Number(d.missionMinPts ?? DEFAULT_ECONOMY_CONFIG.missionMinPts),
-        missionMaxPts: Number(d.missionMaxPts ?? DEFAULT_ECONOMY_CONFIG.missionMaxPts),
-        eventAttendancePts: Number(d.eventAttendancePts ?? DEFAULT_ECONOMY_CONFIG.eventAttendancePts),
-        profileCompletedPts: Number(d.profileCompletedPts ?? DEFAULT_ECONOMY_CONFIG.profileCompletedPts),
-        referralBonusPts: Number(d.referralBonusPts ?? DEFAULT_ECONOMY_CONFIG.referralBonusPts),
-        dailyActivityCapPts: Number(d.dailyActivityCapPts ?? DEFAULT_ECONOMY_CONFIG.dailyActivityCapPts),
-        monthlyActivityCapPts: Number(d.monthlyActivityCapPts ?? DEFAULT_ECONOMY_CONFIG.monthlyActivityCapPts),
-        minWithdrawalPts: Number(d.minWithdrawalPts ?? DEFAULT_ECONOMY_CONFIG.minWithdrawalPts),
-        pointsPerTenInr: Number(d.pointsPerTenInr ?? DEFAULT_ECONOMY_CONFIG.pointsPerTenInr),
-        platformCommissionPct: Number(d.platformCommissionPct ?? DEFAULT_ECONOMY_CONFIG.platformCommissionPct),
-        totalPointsIssued: Number(d.totalPointsIssued ?? DEFAULT_ECONOMY_CONFIG.totalPointsIssued),
-        withdrawalSlaLabel: String(d.withdrawalSlaLabel ?? DEFAULT_ECONOMY_CONFIG.withdrawalSlaLabel),
-      };
-    }
-    return DEFAULT_ECONOMY_CONFIG;
+    const [configSnap, platformSnap] = await Promise.all([
+      getDoc(doc(db, 'config', 'economy')),
+      getDoc(doc(db, 'settings', 'platform')),
+    ]);
+    const cData = configSnap.exists() ? configSnap.data() : {};
+    const pData = platformSnap.exists() ? platformSnap.data() : {};
+    const resolvedCommission =
+      typeof pData.platformCommissionPct === 'number'
+        ? pData.platformCommissionPct
+        : typeof pData.commissionRatePct === 'number'
+          ? pData.commissionRatePct
+          : typeof cData.platformCommissionPct === 'number'
+            ? cData.platformCommissionPct
+            : DEFAULT_ECONOMY_CONFIG.platformCommissionPct;
+
+    return {
+      dailyLoginPts: Number(cData.dailyLoginPts ?? DEFAULT_ECONOMY_CONFIG.dailyLoginPts),
+      missionMinPts: Number(cData.missionMinPts ?? DEFAULT_ECONOMY_CONFIG.missionMinPts),
+      missionMaxPts: Number(cData.missionMaxPts ?? DEFAULT_ECONOMY_CONFIG.missionMaxPts),
+      eventAttendancePts: Number(cData.eventAttendancePts ?? DEFAULT_ECONOMY_CONFIG.eventAttendancePts),
+      profileCompletedPts: Number(cData.profileCompletedPts ?? DEFAULT_ECONOMY_CONFIG.profileCompletedPts),
+      referralBonusPts: Number(cData.referralBonusPts ?? DEFAULT_ECONOMY_CONFIG.referralBonusPts),
+      dailyActivityCapPts: Number(cData.dailyActivityCapPts ?? DEFAULT_ECONOMY_CONFIG.dailyActivityCapPts),
+      monthlyActivityCapPts: Number(cData.monthlyActivityCapPts ?? DEFAULT_ECONOMY_CONFIG.monthlyActivityCapPts),
+      minWithdrawalPts: Number(cData.minWithdrawalPts ?? DEFAULT_ECONOMY_CONFIG.minWithdrawalPts),
+      pointsPerTenInr: Number(cData.pointsPerTenInr ?? DEFAULT_ECONOMY_CONFIG.pointsPerTenInr),
+      platformCommissionPct: Number(resolvedCommission),
+      totalPointsIssued: Number(cData.totalPointsIssued ?? 0),
+      withdrawalSlaLabel: String(cData.withdrawalSlaLabel ?? DEFAULT_ECONOMY_CONFIG.withdrawalSlaLabel),
+    };
   } catch (error) {
-    return DEFAULT_ECONOMY_CONFIG;
+    handleFirestoreError(error, OperationType.GET, 'config/economy | settings/platform');
+  }
+}
+
+export async function fetchAllWalletsTotalPointsForAdmin(): Promise<number> {
+  try {
+    const snap = await getDocs(query(collection(db, 'wallets'), limit(500)));
+    return snap.docs.reduce((sum, d) => sum + Number(d.data().points || 0), 0);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'wallets');
+  }
+}
+
+export async function saveAdminPlanConfigToFirestore(plans: AdminPlanConfig[]): Promise<void> {
+  try {
+    await setDoc(
+      doc(db, 'settings', 'plans'),
+      {
+        plans,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, 'settings/plans');
+  }
+}
+
+export async function moderateAdminPromotionInFirestore(
+  promoId: string,
+  patch: Partial<{ status: AdminPromotionItem['status']; priceInr: number; scheduledDate: string }>
+): Promise<void> {
+  if (!isValidDocumentId(promoId)) return;
+  try {
+    await updateDoc(doc(db, 'promotions', promoId), {
+      ...patch,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `promotions/${promoId}`);
   }
 }
 
 export async function fetchRealAdminRevenueData(): Promise<AdminRevenueState> {
   try {
-    const invoicesSnap = await getDocs(query(collection(db, 'invoices'), limit(200)));
-    const withdrawalsSnap = await getDocs(query(collection(db, 'withdrawals'), limit(100)));
-    const promosSnap = await getDocs(query(collection(db, 'promotions'), limit(50)));
+    const [invoicesSnap, withdrawalsSnap, promosSnap, plansSnap] = await Promise.all([
+      getDocs(query(collection(db, 'invoices'), limit(200))),
+      getDocs(query(collection(db, 'withdrawals'), limit(100))),
+      getDocs(query(collection(db, 'promotions'), limit(50))),
+      getDoc(doc(db, 'settings', 'plans')),
+    ]);
 
     const invoices = invoicesSnap.docs.map((d) => d.data());
     const withdrawals = withdrawalsSnap.docs.map((d) => d.data());
+    const promotions: AdminPromotionItem[] = promosSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        kind: data.kind === 'sponsored-challenge' ? 'sponsored-challenge' : 'featured-listing',
+        title: String(data.title || 'Untitled Promotion'),
+        organiserName: String(data.organiserName || 'Organiser'),
+        priceInr: Number(data.priceInr || 0),
+        status: (data.status as 'pending' | 'approved' | 'rejected') || 'pending',
+        scheduledDate: String(data.scheduledDate || new Date().toISOString().slice(0, 10)),
+      };
+    });
 
-    const monthlyMap: Record<string, AdminMonthlyRevenuePoint> = {};
+    const monthlyMap: Record<string, { sortKey: number; point: AdminMonthlyRevenuePoint }> = {};
+
+    const ensureBucket = (iso: string) => {
+      const dt = new Date(iso);
+      const valid = !Number.isNaN(dt.getTime()) ? dt : new Date();
+      const key = `${valid.getFullYear()}-${String(valid.getMonth() + 1).padStart(2, '0')}`;
+      const mLabel = valid.toLocaleString('en-US', { month: 'short' });
+      if (!monthlyMap[key]) {
+        monthlyMap[key] = {
+          sortKey: valid.getFullYear() * 100 + valid.getMonth(),
+          point: { month: mLabel, subscriptions: 0, promoted: 0, verification: 0, commission: 0, total: 0 },
+        };
+      }
+      return monthlyMap[key].point;
+    };
 
     invoices.forEach((inv) => {
       const iso = timestampToIso(inv.createdAt);
-      const mLabel = new Date(iso).toLocaleString('en-US', { month: 'short' });
-      if (!monthlyMap[mLabel]) {
-        monthlyMap[mLabel] = { month: mLabel, subscriptions: 0, promoted: 0, verification: 0, commission: 0, total: 0 };
-      }
+      const bucket = ensureBucket(iso);
       const comm = Number(inv.commissionInr || 0);
-      monthlyMap[mLabel].commission += comm;
-      monthlyMap[mLabel].total += comm + Number(inv.budgetInr || 0);
+      bucket.commission += comm;
+      bucket.total += comm;
     });
 
-    const monthlySeries = Object.values(monthlyMap);
+    promotions
+      .filter((pr) => pr.status === 'approved' && pr.priceInr > 0)
+      .forEach((pr) => {
+        const bucket = ensureBucket(pr.scheduledDate);
+        bucket.promoted += pr.priceInr;
+        bucket.total += pr.priceInr;
+      });
+
+    const monthlySeries = Object.values(monthlyMap)
+      .sort((a, b) => a.sortKey - b.sortKey)
+      .map((entry) => entry.point);
 
     const payouts: AdminPayoutItem[] = withdrawals.map((w) => ({
       id: String(w.id || ''),
@@ -1187,42 +1324,305 @@ export async function fetchRealAdminRevenueData(): Promise<AdminRevenueState> {
       requestedAtISO: timestampToIso(w.createdAt),
     }));
 
-    const promotions: AdminPromotionItem[] = promosSnap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        kind: data.kind === 'sponsored-challenge' ? 'sponsored-challenge' : 'featured-listing',
-        title: String(data.title || 'Untitled Promotion'),
-        organiserName: String(data.organiserName || 'Organiser'),
-        priceInr: Number(data.priceInr || 499),
-        status: (data.status as 'pending' | 'approved' | 'rejected') || 'pending',
-        scheduledDate: String(data.scheduledDate || new Date().toISOString().slice(0, 10)),
-      };
-    });
+    const storedPlans = plansSnap.exists() && Array.isArray(plansSnap.data()?.plans)
+      ? (plansSnap.data()!.plans as AdminPlanConfig[])
+      : null;
+
+    const plans: AdminPlanConfig[] = storedPlans || [
+      { id: 'free', name: 'Free Starter', tagline: 'Community & student clubs', priceInr: 0, features: ['Up to 3 listings/mo', 'Privacy QR passes'], subscribers: 0 },
+      { id: 'pro', name: 'Pro Organiser', tagline: 'For active chapters & scaling series', priceInr: 1499, features: ['Unlimited listings', '7-day analytics', 'Verified organiser badge'], subscribers: 0 },
+      { id: 'institution', name: 'Institution & Campus', tagline: 'For universities & incubators', priceInr: 6999, features: ['Multi-chapter seats', 'Custom certificate branding'], subscribers: 0 },
+    ];
 
     return {
       monthlySeries,
-      plans: [
-        { id: 'free', name: 'Free Starter', tagline: 'Community & student clubs', priceInr: 0, features: ['Up to 3 listings/mo', 'Privacy QR passes'], subscribers: 0 },
-        { id: 'pro', name: 'Pro Organiser', tagline: 'For active chapters & scaling series', priceInr: 1499, features: ['Unlimited listings', '7-day analytics', 'Verified organiser badge'], subscribers: 0 },
-        { id: 'institution', name: 'Institution & Campus', tagline: 'For universities & incubators', priceInr: 6999, features: ['Multi-chapter seats', 'Custom certificate branding'], subscribers: 0 },
-      ],
+      plans,
       promotions,
       payouts,
       rewardsFulfillmentCostInr: 0,
     };
   } catch (error) {
-    return {
-      monthlySeries: [],
-      plans: [
-        { id: 'free', name: 'Free Starter', tagline: 'Community & student clubs', priceInr: 0, features: ['Up to 3 listings/mo'], subscribers: 0 },
-        { id: 'pro', name: 'Pro Organiser', tagline: 'For active chapters', priceInr: 1499, features: ['Unlimited listings'], subscribers: 0 },
-        { id: 'institution', name: 'Institution', tagline: 'For universities', priceInr: 6999, features: ['Multi-chapter seats'], subscribers: 0 },
-      ],
-      promotions: [],
-      payouts: [],
-      rewardsFulfillmentCostInr: 0,
-    };
+    handleFirestoreError(error, OperationType.LIST, 'invoices | withdrawals | promotions | settings/plans');
   }
 }
+
+export async function createUserNotificationInFirestore(
+  targetUid: string,
+  payload: {
+    type: 'registration' | 'reminder' | 'match' | 'badge' | 'message';
+    title: string;
+    body: string;
+    opportunityId?: string;
+  }
+): Promise<void> {
+  if (!isValidDocumentId(targetUid)) return;
+  const notifId = `notif_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    await setDoc(doc(db, 'users', targetUid, 'notifications', notifId), {
+      id: notifId,
+      type: payload.type,
+      title: sanitizeText(payload.title, 160),
+      body: sanitizeText(payload.body, 500),
+      opportunityId: payload.opportunityId || '',
+      read: false,
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `users/${targetUid}/notifications/${notifId}`);
+  }
+}
+
+export async function fetchUserNotificationsFromFirestore(uid: string): Promise<
+  {
+    id: string;
+    type: 'registration' | 'reminder' | 'match' | 'badge' | 'message';
+    title: string;
+    body: string;
+    timestampISO: string;
+    read: boolean;
+    opportunityId?: string;
+  }[]
+> {
+  if (!isValidDocumentId(uid)) return [];
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'users', uid, 'notifications'), orderBy('createdAt', 'desc'), limit(40))
+    );
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        type: (data.type as 'registration' | 'reminder' | 'match' | 'badge' | 'message') || 'match',
+        title: String(data.title || 'Notification'),
+        body: String(data.body || ''),
+        timestampISO: timestampToIso(data.createdAt),
+        read: Boolean(data.read),
+        opportunityId: typeof data.opportunityId === 'string' && data.opportunityId ? data.opportunityId : undefined,
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, `users/${uid}/notifications`);
+  }
+}
+
+export async function markAllUserNotificationsReadInFirestore(
+  uid: string,
+  unreadIds: string[]
+): Promise<void> {
+  if (!isValidDocumentId(uid) || unreadIds.length === 0) return;
+  try {
+    const batch = writeBatch(db);
+    unreadIds.slice(0, 50).forEach((id) => {
+      if (isValidDocumentId(id)) {
+        batch.update(doc(db, 'users', uid, 'notifications', id), { read: true });
+      }
+    });
+    await batch.commit();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `users/${uid}/notifications`);
+  }
+}
+
+export interface WalletAwardResult {
+  success: boolean;
+  pointsGranted: number;
+  message: string;
+  capped?: boolean;
+  newTotalPoints?: number;
+  dailyPoints?: number;
+  dailyDate?: string;
+}
+
+function toMillis(val: unknown): number {
+  if (typeof val === 'number') return val;
+  if (val instanceof Timestamp) return val.toMillis();
+  if (val && typeof val === 'object' && 'toMillis' in val && typeof (val as { toMillis: () => number }).toMillis === 'function') {
+    return (val as { toMillis: () => number }).toMillis();
+  }
+  return 0;
+}
+
+export async function awardPointsToUserWallet(
+  uid: string,
+  pointsToAdd: number,
+  isAdminOverride = false
+): Promise<WalletAwardResult> {
+  const roundedDelta = Math.round(pointsToAdd);
+  if (!isAdminOverride && roundedDelta <= 0) {
+    return { success: true, pointsGranted: 0, message: 'No points added' };
+  }
+
+  const walletRef = doc(db, 'wallets', uid);
+  const now = Date.now();
+  const todayKey = new Date().toISOString().slice(0, 10);
+
+  try {
+    const snap = await getDoc(walletRef);
+    let currentPoints = 0;
+    let lastAwardAtMs = 0;
+    let dailyPoints = 0;
+    let dailyDate = todayKey;
+
+    if (snap.exists()) {
+      const data = snap.data();
+      currentPoints = Number(data.points || 0);
+      lastAwardAtMs = toMillis(data.lastAwardAt);
+      dailyDate = String(data.dailyDate || todayKey);
+      dailyPoints = dailyDate === todayKey ? Number(data.dailyPoints || 0) : 0;
+    }
+
+    if (!isAdminOverride) {
+      if (snap.exists() && lastAwardAtMs > 0 && now - lastAwardAtMs < 10000) {
+        return {
+          success: false,
+          pointsGranted: 0,
+          message: 'Please wait 10 seconds between point awards',
+          capped: false,
+          newTotalPoints: currentPoints,
+          dailyPoints,
+          dailyDate: todayKey,
+        };
+      }
+
+      if (dailyPoints >= 150) {
+        return {
+          success: false,
+          pointsGranted: 0,
+          message: 'Daily limit reached',
+          capped: true,
+          newTotalPoints: currentPoints,
+          dailyPoints,
+          dailyDate: todayKey,
+        };
+      }
+
+      const remainingCap = 150 - dailyPoints;
+      const actualAdd = Math.min(roundedDelta, remainingCap, 50);
+      if (actualAdd <= 0) {
+        return {
+          success: false,
+          pointsGranted: 0,
+          message: 'Daily limit reached',
+          capped: true,
+          newTotalPoints: currentPoints,
+          dailyPoints,
+          dailyDate: todayKey,
+        };
+      }
+
+      const nextPoints = currentPoints + actualAdd;
+      const nextDaily = dailyPoints + actualAdd;
+
+      await setDoc(walletRef, {
+        points: nextPoints,
+        lastAwardAt: serverTimestamp(),
+        dailyPoints: nextDaily,
+        dailyDate: todayKey,
+        updatedAt: serverTimestamp(),
+      });
+
+      return {
+        success: true,
+        pointsGranted: actualAdd,
+        message: nextDaily >= 150 ? 'Daily limit reached' : `Awarded +${actualAdd} points`,
+        capped: nextDaily >= 150,
+        newTotalPoints: nextPoints,
+        dailyPoints: nextDaily,
+        dailyDate: todayKey,
+      };
+    } else {
+      const nextPoints = Math.max(0, currentPoints + roundedDelta);
+      await setDoc(walletRef, {
+        points: nextPoints,
+        lastAwardAt: serverTimestamp(),
+        dailyPoints,
+        dailyDate: todayKey,
+        updatedAt: serverTimestamp(),
+      });
+      return {
+        success: true,
+        pointsGranted: roundedDelta,
+        message: `Admin adjusted wallet to ${nextPoints} points`,
+        capped: false,
+        newTotalPoints: nextPoints,
+        dailyPoints,
+        dailyDate: todayKey,
+      };
+    }
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `wallets/${uid}`);
+  }
+}
+
+export async function setWalletPointsAsAdmin(
+  uid: string,
+  targetPoints: number,
+  rank?: UserRank
+): Promise<number> {
+  const walletRef = doc(db, 'wallets', uid);
+  const todayKey = new Date().toISOString().slice(0, 10);
+  const cleanPoints = Math.max(0, Math.round(targetPoints));
+
+  try {
+    const snap = await getDoc(walletRef);
+    const existing = snap.exists() ? snap.data() : {};
+    const existingDate = String(existing.dailyDate || todayKey);
+    const existingDaily = existingDate === todayKey ? Number(existing.dailyPoints || 0) : 0;
+
+    await setDoc(walletRef, {
+      points: cleanPoints,
+      lastAwardAt: serverTimestamp(),
+      dailyPoints: existingDaily,
+      dailyDate: todayKey,
+      updatedAt: serverTimestamp(),
+    });
+
+    if (rank) {
+      await updateDoc(doc(db, 'users', uid), {
+        rank,
+        updatedAt: serverTimestamp(),
+      });
+    }
+
+    return cleanPoints;
+  } catch (error) {
+    handleFirestoreError(error, OperationType.WRITE, `wallets/${uid}`);
+  }
+}
+
+export async function logAdminActionToFirestore(adminEmail: string, action: string): Promise<void> {
+  const logId = `log_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    await setDoc(doc(db, 'audit_log', logId), {
+      id: logId,
+      adminEmail: sanitizeText(adminEmail, 160),
+      action: sanitizeText(action, 240),
+      createdAt: serverTimestamp(),
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `audit_log/${logId}`);
+  }
+}
+
+export async function fetchAuditLogsFromFirestore(): Promise<
+  { id: string; timestamp: string; action: string; admin: string }[]
+> {
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'audit_log'), orderBy('createdAt', 'desc'), limit(50))
+    );
+    return snap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        timestamp: new Date(timestampToIso(data.createdAt)).toLocaleTimeString(),
+        action: String(data.action || ''),
+        admin: String(data.adminEmail || 'admin'),
+      };
+    });
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'audit_log');
+  }
+}
+
 

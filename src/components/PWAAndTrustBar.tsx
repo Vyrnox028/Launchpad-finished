@@ -30,7 +30,7 @@ export const CookieConsentBanner: React.FC<{
         </div>
         <div className="space-y-2">
           <p className="leading-relaxed text-slate-900/80 dark:text-slate-200">
-            Launchpad uses essential local storage & session tokens for authentication, offline caching, and your preference settings—never ad trackers.
+            Launchpad uses essential local storage &amp; session tokens for authentication and your preference settings—never ad trackers.
           </p>
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -129,7 +129,7 @@ export const FloatingFeedbackAndPWABar: React.FC<{
             </div>
             <p className="leading-relaxed opacity-85">
               Tap the Safari <strong>Share</strong> button at the bottom of your screen, scroll down, and tap{' '}
-              <strong>Add to Home Screen</strong> for offline Launchpad access.
+              <strong>Add to Home Screen</strong> for quick Launchpad home-screen access.
             </p>
           </div>
         </div>

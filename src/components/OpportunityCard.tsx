@@ -263,6 +263,23 @@ export const OpportunityCard: React.FC<OpportunityCardProps> = ({
                     <span>Verified</span>
                   </span>
                 ) : null}
+                {opportunity.status && opportunity.status !== 'approved' && (
+                  <span
+                    className={`rounded-md px-1.5 py-0.5 text-[11px] font-semibold whitespace-nowrap ${
+                      opportunity.status === 'pending'
+                        ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                        : opportunity.status === 'rejected'
+                          ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                          : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {opportunity.status === 'pending'
+                      ? 'Pending approval'
+                      : opportunity.status === 'rejected'
+                        ? 'Rejected'
+                        : 'Expired'}
+                  </span>
+                )}
               </div>
             </div>
 

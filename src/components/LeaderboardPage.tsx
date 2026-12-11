@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Award,
   Building2,
@@ -14,9 +14,13 @@ import {
 import { BADGE_DEFINITIONS } from '../data/categories';
 import {
   DEFAULT_COLLEGES,
+  DEMO_LEADERBOARD,
   LeaderboardMember,
-  MOCK_LEADERBOARD,
 } from '../data/socialData';
+import {
+  fetchRealMembersFromFirestore,
+  FirestoreMemberRecord,
+} from '../services/firebaseSync';
 import { useSound } from '../hooks/useSound';
 import {
   ChallengeItem,
@@ -26,6 +30,7 @@ import {
 
 interface LeaderboardPageProps {
   profile: UserProfile;
+  authUserUid?: string | null;
   challenges: ChallengeItem[];
   dailyChallenges: DailyChallengeItem[];
   onClaimChallenge: (challengeId: string) => void;
@@ -45,6 +50,7 @@ const STREAK_MILESTONES = [
 
 export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
   profile,
+  authUserUid,
   challenges,
   dailyChallenges,
   onClaimChallenge,
@@ -57,11 +63,23 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
   const [scopeTab, setScopeTab] = useState<LeaderboardScope>('global');
   const [leaderboardMode, setLeaderboardMode] = useState<'points' | 'quests'>('points');
   const [editingCollege, setEditingCollege] = useState(false);
-  const [collegeDraft, setCollegeDraft] = useState(
-    profile.college || 'RV College of Engineering'
-  );
+  const [collegeDraft, setCollegeDraft] = useState(profile.college || '');
+  const [realMembers, setRealMembers] = useState<FirestoreMemberRecord[]>([]);
 
-  const userCollege = profile.college || 'RV College of Engineering';
+  useEffect(() => {
+    if (demoData) return;
+    let active = true;
+    void fetchRealMembersFromFirestore()
+      .then((members) => {
+        if (active) setRealMembers(members);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [demoData]);
+
+  const userCollege = profile.college || 'Independent Builder';
   const todayKey = new Date().toISOString().slice(0, 10);
   const claimedToday = profile.lastCheckInDate === todayKey;
 
@@ -74,6 +92,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
 
   const scopedRows = useMemo(() => {
     const you: LeaderboardMember = {
+      uid: authUserUid || undefined,
       rank: 0,
       name: `${profile.name} (You)`,
       city: profile.city,
@@ -86,7 +105,26 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
       isCurrentUser: true,
     };
 
-    const allWithYou = demoData ? [...MOCK_LEADERBOARD, you] : [you];
+    const realRows: LeaderboardMember[] = realMembers
+      .filter((m) =>
+        authUserUid
+          ? m.uid !== authUserUid
+          : m.username.toLowerCase() !== (profile.username || '').toLowerCase()
+      )
+      .map((m) => ({
+        uid: m.uid,
+        rank: 0,
+        name: m.name,
+        city: m.city,
+        college: m.college || 'Independent Builder',
+        topInterest: 'Tech',
+        points: m.points,
+        streakDays: m.streakDays,
+        badgesCount: 0,
+        questsCompleted: 0,
+      }));
+
+    const allWithYou = demoData ? [...DEMO_LEADERBOARD, you] : [you, ...realRows];
 
     const filtered = allWithYou.filter((row) => {
       if (scopeTab === 'city') {
@@ -105,7 +143,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
     );
 
     return sorted.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
-  }, [profile, userCollege, completedQuestsCount, scopeTab, leaderboardMode, demoData]);
+  }, [profile, authUserUid, realMembers, userCollege, completedQuestsCount, scopeTab, leaderboardMode, demoData]);
 
   const topTenRows = useMemo(() => scopedRows.slice(0, 10), [scopedRows]);
   const yourRow = scopedRows.find((r) => r.isCurrentUser);
@@ -404,6 +442,12 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
                 </div>
               </div>
             ))}
+
+            {!demoData && scopedRows.length <= 1 && (
+              <div className="rounded-2xl border border-dashed border-slate-300/70 p-4 text-center text-xs text-slate-900/65 dark:border-white/15 dark:text-[#94A3B8]">
+                Showing live Firestore standings. Invite peers or sign in to appear alongside active builders.
+              </div>
+            )}
 
             {yourRowOutsideTop10 && (
               <div className="pt-2 border-t border-dashed border-slate-300/70 dark:border-white/15">

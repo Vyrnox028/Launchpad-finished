@@ -16,10 +16,12 @@ import {
   CheckCircle2,
   Clock,
   DollarSign,
+  Edit3,
   Flag,
-  KeyRound,
   Lock,
+  MapPin,
   Megaphone,
+  PlusCircle,
   Save,
   Scale,
   Shield,
@@ -27,41 +29,65 @@ import {
   Sliders,
   Sparkles,
   Terminal,
+  Trash2,
   TrendingUp,
   Users,
   Wallet,
   XCircle,
 } from 'lucide-react';
+import { EVENT_TYPES, INTEREST_CATEGORIES } from '../data/categories';
 import {
   DEFAULT_ECONOMY_CONFIG,
   formatCurrencyAmount,
   pointsToCurrencyInr,
 } from '../data/earningData';
+import { resolveIndiaCity } from '../data/indiaCities';
 import { useSound } from '../hooks/useSound';
 import {
   AbuseReport,
   AdminPlanConfig,
   AdminPromotionItem,
+  AdminRealStats,
   AdminRevenueState,
+  CityRequest,
   CurrencyCode,
   EconomyConfig,
+  EventMode,
+  EventType,
   FlaggedActivityItem,
+  IndiaCity,
+  InterestCategory,
   Opportunity,
+  OpportunityStatus,
   OrganiserPlanTier,
   UserProfile,
   UserRank,
   WithdrawalRequest,
 } from '../types/launchpad';
 import { getUserRank } from '../utils/matching';
-import { batchImportIndiaCitiesToFirestore } from '../services/firebaseSync';
+import {
+  batchImportIndiaCitiesToFirestore,
+  fetchAllWalletsTotalPointsForAdmin,
+  fetchAuditLogsFromFirestore,
+  fetchRealMembersFromFirestore,
+  FirestoreMemberRecord,
+  logAdminActionToFirestore,
+  OpportunityWritePayload,
+  setWalletPointsAsAdmin,
+} from '../services/firebaseSync';
 import { BrandMark } from './BrandMark';
+import { IndiaLocationPicker } from './IndiaLocationPicker';
 
 interface AdminPortalPageProps {
   profile: UserProfile;
+  authUserUid?: string | null;
   authUserEmail?: string | null;
   isDemoMode?: boolean;
   opportunities: Opportunity[];
   adminRevenue: AdminRevenueState;
+  realStats?: AdminRealStats;
+  customCities?: IndiaCity[];
+  cityRequests?: CityRequest[];
   economyConfig?: EconomyConfig;
   withdrawalRequests?: WithdrawalRequest[];
   flaggedActivities?: FlaggedActivityItem[];
@@ -81,10 +107,16 @@ interface AdminPortalPageProps {
   onModerateWithdrawal?: (withdrawalId: string, status: 'approved' | 'rejected') => void;
   onModerateFlagged?: (flagId: string, status: 'cleared' | 'frozen') => void;
   onResolveAbuseReport?: (reportId: string) => void;
-  onUpdateOpportunityStatus: (id: string, status: 'approved' | 'rejected') => void;
+  onUpdateOpportunityStatus: (id: string, status: 'approved' | 'rejected', reason?: string) => void;
+  onCreateAdminListing?: (payload: OpportunityWritePayload) => Promise<void>;
+  onEditOpportunity?: (id: string, patch: Record<string, unknown>) => Promise<void>;
+  onDeleteOpportunity?: (id: string) => Promise<void>;
+  onModerateCityRequest?: (req: CityRequest, decision: 'approved' | 'rejected') => Promise<void>;
+  onCitiesImported?: () => void;
   onVerifyOrganiser: (organiserId: string) => void;
   onBroadcastAnnouncement: (title: string, body: string) => void;
-  onToast: (msg: string) => void;
+  onAdminUpdateOwnPoints?: (nextPoints: number) => void;
+  onToast: (msg: string, options?: { retryLabel?: string; onRetry?: () => void }) => void;
   onExit: () => void;
   demoData: boolean;
   onToggleDemoData: (enabled: boolean) => void;
@@ -92,10 +124,14 @@ interface AdminPortalPageProps {
 
 export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
   profile,
+  authUserUid,
   authUserEmail,
   isDemoMode = false,
   opportunities,
   adminRevenue,
+  realStats,
+  customCities = [],
+  cityRequests = [],
   economyConfig = DEFAULT_ECONOMY_CONFIG,
   withdrawalRequests = [],
   flaggedActivities = [],
@@ -110,15 +146,21 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
   onModerateFlagged,
   onResolveAbuseReport,
   onUpdateOpportunityStatus,
+  onCreateAdminListing,
+  onEditOpportunity,
+  onDeleteOpportunity,
+  onModerateCityRequest,
+  onCitiesImported,
   onVerifyOrganiser,
   onBroadcastAnnouncement,
+  onAdminUpdateOwnPoints,
   onToast,
   onExit,
   demoData,
   onToggleDemoData,
 }) => {
   const { play } = useSound();
-  const isAdmin = profile.role === 'admin';
+  const isAdmin = profile.role === 'admin' && !isDemoMode;
 
   const [tab, setTab] = useState<
     | 'overview'
@@ -166,6 +208,67 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
     return map;
   });
 
+  useEffect(() => {
+    const nextPlans = {} as Record<
+      OrganiserPlanTier,
+      { priceInr: number; featuresText: string; subscribers: number }
+    >;
+    adminRevenue.plans.forEach((pl: AdminPlanConfig) => {
+      nextPlans[pl.id] = {
+        priceInr: pl.priceInr,
+        featuresText: pl.features.join('\n'),
+        subscribers: pl.subscribers,
+      };
+    });
+    setPlanDrafts(nextPlans);
+
+    const nextPromos: Record<string, { priceInr: number; scheduledDate: string }> = {};
+    adminRevenue.promotions.forEach((pr) => {
+      nextPromos[pr.id] = { priceInr: pr.priceInr, scheduledDate: pr.scheduledDate };
+    });
+    setPromoDrafts(nextPromos);
+  }, [adminRevenue.plans, adminRevenue.promotions]);
+
+  const [liveTotalPointsIssued, setLiveTotalPointsIssued] = useState<number>(0);
+
+  // Listing moderation, rejection reason, editing & Add listing state
+  const [listingFilter, setListingFilter] = useState<'all' | OpportunityStatus>('all');
+  const [rejectingId, setRejectingId] = useState<string | null>(null);
+  const [rejectReason, setRejectReason] = useState('');
+  const [editingOppId, setEditingOppId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{
+    title: string;
+    organiserName: string;
+    city: string;
+    deadlineDate: string;
+    applyLink: string;
+    sourceUrl: string;
+    contactEmail: string;
+    description: string;
+  } | null>(null);
+
+  const [showAddForm, setShowAddForm] = useState(false);
+  const [savingListing, setSavingListing] = useState(false);
+  const [newListing, setNewListing] = useState({
+    title: '',
+    organiserName: '',
+    category: 'Tech' as InterestCategory,
+    eventType: 'hackathon' as EventType,
+    mode: 'in-person' as EventMode,
+    city: 'Bengaluru',
+    state: 'Karnataka',
+    district: 'Bengaluru Urban',
+    lat: 12.9716,
+    lng: 77.5946,
+    deadlineDate: new Date(Date.now() + 14 * 86400000).toISOString().slice(0, 10),
+    applyLink: '',
+    sourceUrl: '',
+    contactEmail: '',
+    isPaid: false,
+    paidAmountInr: 0,
+    description: '',
+  });
+
   const revenueStats = useMemo(() => {
     const series = adminRevenue.monthlySeries;
     const totalEarnings = series.reduce((a, m) => a + m.total, 0);
@@ -192,9 +295,11 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
     };
   }, [adminRevenue]);
 
+  const displayedPointsIssued = demoData ? ecoDraft.totalPointsIssued : liveTotalPointsIssued;
+
   const economyLiabilityStats = useMemo(() => {
     const totalLiabilityInr = pointsToCurrencyInr(
-      ecoDraft.totalPointsIssued,
+      displayedPointsIssued,
       ecoDraft.pointsPerTenInr
     );
     const pendingWithdrawals = withdrawalRequests.filter((w) => w.status === 'pending');
@@ -206,7 +311,7 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
       pendingWithdrawalInr,
       openFlagsCount,
     };
-  }, [ecoDraft, withdrawalRequests, flaggedActivities]);
+  }, [displayedPointsIssued, ecoDraft.pointsPerTenInr, withdrawalRequests, flaggedActivities]);
 
   // Advanced controls state
   const [maintenanceMode, setMaintenanceMode] = useState(false);
@@ -217,39 +322,91 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
     betaRegistration: false,
   });
   const [simulatedPoints, setSimulatedPoints] = useState(profile.points);
+  const [targetWalletUid, setTargetWalletUid] = useState<string>(authUserUid || '');
+  const [firestoreMembers, setFirestoreMembers] = useState<FirestoreMemberRecord[]>([]);
+  const [savingWallet, setSavingWallet] = useState(false);
   const currentRank: UserRank = getUserRank(simulatedPoints);
 
   const [auditLogs, setAuditLogs] = useState<
     { id: string; timestamp: string; action: string; admin: string }[]
-  >([
-    {
-      id: 'log-1',
-      timestamp: new Date(Date.now() - 3600000).toLocaleTimeString(),
-      action: 'Admin gateway policy initialized',
-      admin: 'System',
-    },
-    {
-      id: 'log-2',
-      timestamp: new Date(Date.now() - 1800000).toLocaleTimeString(),
-      action: 'Verified organiser "CivicLabs India"',
-      admin: 'System',
-    },
-  ]);
+  >([]);
 
   const [annTitle, setAnnTitle] = useState('');
   const [annBody, setAnnBody] = useState('');
 
+  useEffect(() => {
+    if (authUserUid && !targetWalletUid) {
+      setTargetWalletUid(authUserUid);
+    }
+  }, [authUserUid, targetWalletUid]);
+
+  const loadAuditLogs = () => {
+    if (!isAdmin) return;
+    void fetchAuditLogsFromFirestore()
+      .then((logs) => setAuditLogs(logs))
+      .catch(() => {
+        onToast('Failed to load audit logs from Firestore.', {
+          retryLabel: 'Retry',
+          onRetry: loadAuditLogs,
+        });
+      });
+  };
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    loadAuditLogs();
+    void fetchRealMembersFromFirestore()
+      .then((members) => setFirestoreMembers(members))
+      .catch(() => {});
+    void fetchAllWalletsTotalPointsForAdmin()
+      .then((pts) => setLiveTotalPointsIssued(pts))
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin]);
+
   const logAction = (action: string) => {
+    const adminEmail = authUserEmail || profile.email || 'admin';
+    if (isAdmin) {
+      void logAdminActionToFirestore(adminEmail, action).catch(() => {
+        onToast('Failed to save audit log to Firestore.', {
+          retryLabel: 'Retry',
+          onRetry: () => logAction(action),
+        });
+      });
+    }
     setAuditLogs((prev) => [
       {
         id: `log-${Date.now()}`,
         timestamp: new Date().toLocaleTimeString(),
         action,
-        admin: authUserEmail || profile.email || 'admin',
+        admin: adminEmail,
       },
       ...prev,
     ]);
   };
+
+  useEffect(() => {
+    if (!isAdmin) return;
+    let timeoutId: number;
+    const resetTimer = () => {
+      window.clearTimeout(timeoutId);
+      timeoutId = window.setTimeout(() => {
+        logAction('Admin session timed out due to 15 minutes of inactivity');
+        onToast('Admin session timed out due to 15 minutes of inactivity.');
+        onExit();
+      }, 15 * 60 * 1000);
+    };
+
+    const events = ['mousemove', 'keydown', 'click', 'touchstart', 'scroll'] as const;
+    events.forEach((ev) => window.addEventListener(ev, resetTimer));
+    resetTimer();
+
+    return () => {
+      window.clearTimeout(timeoutId);
+      events.forEach((ev) => window.removeEventListener(ev, resetTimer));
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isAdmin, onExit, onToast]);
 
   if (!isAdmin) {
     return (
@@ -373,35 +530,48 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
           <div className="space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-5 space-y-2">
-                <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Total Listings</div>
-                <div className="font-display text-3xl font-bold font-mono-tabular text-cyan-400">{opportunities.length}</div>
-                <p className="text-xs text-slate-400">Active across 12 cities</p>
+                <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Firestore Listings</div>
+                <div className="font-display text-3xl font-bold font-mono-tabular text-cyan-400">
+                  {realStats ? realStats.totalListings : opportunities.length}
+                </div>
+                <p className="text-xs text-slate-400">
+                  {realStats
+                    ? `${realStats.approvedListings} approved · ${realStats.pendingListings} pending`
+                    : (() => {
+                        const count = new Set(opportunities.map((o) => o.city).filter(Boolean)).size;
+                        return count > 0
+                          ? `Active across ${count} ${count === 1 ? 'city' : 'cities'}`
+                          : 'No active listings yet';
+                      })()}
+                </p>
+              </div>
+              <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-5 space-y-2">
+                <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Registered Users &amp; Cities</div>
+                <div className="font-display text-3xl font-bold font-mono-tabular text-emerald-400">
+                  {realStats ? realStats.totalUsers : firestoreMembers.length}
+                </div>
+                <p className="text-xs text-slate-400">
+                  {realStats
+                    ? `${realStats.totalCities} India cities · ${realStats.pendingCityRequests} city request(s)`
+                    : `${customCities.length} India cities seeded`}
+                </p>
               </div>
               <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-5 space-y-2">
                 <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Issued Liability</div>
-                <div className="font-display text-3xl font-bold font-mono-tabular text-emerald-400">
+                <div className="font-display text-3xl font-bold font-mono-tabular text-amber-400">
                   {formatCurrencyAmount(economyLiabilityStats.totalLiabilityInr, currency)}
                 </div>
                 <p className="text-xs text-slate-400">
-                  {ecoDraft.totalPointsIssued.toLocaleString()} pts in circulation
+                  {displayedPointsIssued.toLocaleString()} pts · {economyLiabilityStats.pendingWithdrawalCount} pending payout(s)
                 </p>
               </div>
               <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-5 space-y-2">
-                <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Pending Withdrawals</div>
-                <div className="font-display text-3xl font-bold font-mono-tabular text-amber-400">
-                  {economyLiabilityStats.pendingWithdrawalCount}
-                </div>
-                <p className="text-xs text-slate-400">
-                  {formatCurrencyAmount(economyLiabilityStats.pendingWithdrawalInr, currency)} awaiting SLA review
-                </p>
-              </div>
-              <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-5 space-y-2">
-                <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Open Abuse Flags</div>
+                <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Open Safety Reports</div>
                 <div className="font-display text-3xl font-bold font-mono-tabular text-rose-400">
-                  {economyLiabilityStats.openFlagsCount}
+                  {realStats ? realStats.openReports : abuseReports.filter((r) => r.status === 'open').length}
                 </div>
                 <p className="text-xs text-slate-400">
-                  {maintenanceMode ? 'Maintenance Mode ON' : 'Anti-abuse monitor healthy'}
+                  {economyLiabilityStats.openFlagsCount} abuse flags · {maintenanceMode ? 'Maintenance ON' : 'Healthy'}
                 </p>
               </div>
             </div>
@@ -415,7 +585,7 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
               <div className="rounded-2xl border border-cyan-500/25 bg-slate-900/70 p-5 space-y-1">
                 <div className="text-xs font-semibold text-slate-400 uppercase">Total Points Issued</div>
                 <div className="font-display font-mono-tabular text-2xl font-bold text-cyan-400">
-                  {ecoDraft.totalPointsIssued.toLocaleString()} pts
+                  {displayedPointsIssued.toLocaleString()} pts
                 </div>
                 <div className="text-[11px] text-slate-400">
                   Conversion: {ecoDraft.pointsPerTenInr} pts = ₹10
@@ -737,12 +907,16 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
               <div className="rounded-2xl border border-emerald-500/25 bg-slate-900/70 p-5 space-y-1">
                 <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                  Total 6-Mo Earnings
+                  Total Earnings
                 </div>
                 <div className="font-display font-mono-tabular text-2xl font-bold text-emerald-400">
                   {formatCurrencyAmount(revenueStats.totalEarnings, currency)}
                 </div>
-                <div className="text-[11px] text-emerald-300/80">+14.7% MoM growth</div>
+                <div className="text-[11px] text-slate-400">
+                  {revenueStats.totalEarnings > 0
+                    ? `${adminRevenue.monthlySeries.length} recorded period(s)`
+                    : 'No data yet'}
+                </div>
               </div>
 
               <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5 space-y-1">
@@ -772,13 +946,38 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
 
               <div className="rounded-2xl border border-white/10 bg-slate-900/70 p-5 space-y-1">
                 <div className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
-                  Event Commission
+                  Event Commission ({ecoDraft.platformCommissionPct}%)
                 </div>
                 <div className="font-display font-mono-tabular text-2xl font-bold text-violet-400">
                   {formatCurrencyAmount(revenueStats.totalCommission, currency)}
                 </div>
-                <div className="text-[11px] text-slate-400">
-                  {ecoDraft.platformCommissionPct}% paid-event escrow fee
+                <div className="mt-2 flex items-center gap-2">
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={ecoDraft.platformCommissionPct}
+                    onChange={(e) =>
+                      setEcoDraft((prev) => ({
+                        ...prev,
+                        platformCommissionPct: Math.max(0, Math.min(50, Number(e.target.value) || 0)),
+                      }))
+                    }
+                    className="w-16 rounded-lg border border-white/15 bg-slate-950 px-2 py-1 font-mono-tabular text-xs text-white"
+                    aria-label="Commission rate percentage"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      play('success');
+                      onUpdateEconomyConfig?.(ecoDraft);
+                      logAction(`Updated platform commission rate to ${ecoDraft.platformCommissionPct}%`);
+                      onToast(`Saved ${ecoDraft.platformCommissionPct}% commission rate to Firestore settings`);
+                    }}
+                    className="rounded-lg bg-violet-500/25 px-2.5 py-1 text-[11px] font-semibold text-violet-200 hover:bg-violet-500/35"
+                  >
+                    Save Rate
+                  </button>
                 </div>
               </div>
             </div>
@@ -787,35 +986,44 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
               <div className="lg:col-span-7 rounded-2xl border border-white/10 bg-slate-900/70 p-5 space-y-3">
                 <h3 className="font-display text-sm font-bold text-white">
-                  Monthly Revenue Growth (Jul – Dec)
+                  Monthly Revenue Trend
                 </h3>
-                <div className="h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart
-                      data={adminRevenue.monthlySeries}
-                      margin={{ top: 8, right: 12, left: -10, bottom: 4 }}
-                    >
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
-                      <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#94A3B8' }} />
-                      <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} />
-                      <Tooltip
-                        formatter={(val) => formatCurrencyAmount(Number(val ?? 0), currency)}
-                        contentStyle={{
-                          backgroundColor: '#070B14',
-                          borderColor: 'rgba(255,255,255,0.15)',
-                          borderRadius: '12px',
-                          color: '#F8FAFC',
-                          fontSize: '12px',
-                        }}
-                      />
-                      <Legend wrapperStyle={{ fontSize: '11px' }} />
-                      <Line type="monotone" dataKey="total" name="Total" stroke="#10B981" strokeWidth={2.5} dot={{ r: 3 }} />
-                      <Line type="monotone" dataKey="subscriptions" name="Subscriptions" stroke="#22D3EE" strokeWidth={2} dot={{ r: 2.5 }} />
-                      <Line type="monotone" dataKey="promoted" name="Promoted" stroke="#FACC15" strokeWidth={2} dot={{ r: 2.5 }} />
-                      <Line type="monotone" dataKey="commission" name="Commission" stroke="#A855F7" strokeWidth={2} dot={{ r: 2.5 }} />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+                {adminRevenue.monthlySeries.length === 0 ? (
+                  <div className="h-64 w-full flex flex-col items-center justify-center rounded-xl border border-dashed border-white/10 text-xs text-slate-400">
+                    <span>No revenue records yet</span>
+                    <span className="text-[11px] text-slate-500 mt-1">
+                      Chart populates from real Firestore invoices and transactions.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart
+                        data={adminRevenue.monthlySeries}
+                        margin={{ top: 8, right: 12, left: -10, bottom: 4 }}
+                      >
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.15)" />
+                        <XAxis dataKey="month" tick={{ fontSize: 11, fill: '#94A3B8' }} />
+                        <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} />
+                        <Tooltip
+                          formatter={(val) => formatCurrencyAmount(Number(val ?? 0), currency)}
+                          contentStyle={{
+                            backgroundColor: '#070B14',
+                            borderColor: 'rgba(255,255,255,0.15)',
+                            borderRadius: '12px',
+                            color: '#F8FAFC',
+                            fontSize: '12px',
+                          }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                        <Line type="monotone" dataKey="total" name="Total" stroke="#10B981" strokeWidth={2.5} dot={{ r: 3 }} />
+                        <Line type="monotone" dataKey="subscriptions" name="Subscriptions" stroke="#22D3EE" strokeWidth={2} dot={{ r: 2.5 }} />
+                        <Line type="monotone" dataKey="promoted" name="Promoted" stroke="#FACC15" strokeWidth={2} dot={{ r: 2.5 }} />
+                        <Line type="monotone" dataKey="commission" name="Commission" stroke="#A855F7" strokeWidth={2} dot={{ r: 2.5 }} />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </div>
 
               <div className="lg:col-span-5 rounded-2xl border border-white/10 bg-slate-900/70 p-5 space-y-4">
@@ -986,12 +1194,17 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
                 </p>
               </div>
 
-              <div className="space-y-3">
-                {adminRevenue.promotions.map((promo) => {
-                  const draft = promoDrafts[promo.id] || {
-                    priceInr: promo.priceInr,
-                    scheduledDate: promo.scheduledDate,
-                  };
+              {adminRevenue.promotions.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-slate-400">
+                  No data yet — sponsored listings and challenges appear here when submitted.
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  {adminRevenue.promotions.map((promo) => {
+                    const draft = promoDrafts[promo.id] || {
+                      priceInr: promo.priceInr,
+                      scheduledDate: promo.scheduledDate,
+                    };
                   return (
                     <div
                       key={promo.id}
@@ -1098,7 +1311,8 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
                     </div>
                   );
                 })}
-              </div>
+                </div>
+              )}
             </div>
 
             {/* 4. Payouts & Rewards Cost Summary */}
@@ -1136,92 +1350,104 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
                 </div>
               </div>
 
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-white/10 text-slate-400">
-                      <th className="py-2.5 pr-4">Recipient</th>
-                      <th className="py-2.5 pr-4">Role</th>
-                      <th className="py-2.5 pr-4">Reason</th>
-                      <th className="py-2.5 pr-4">Amount</th>
-                      <th className="py-2.5 pr-4">Status</th>
-                      <th className="py-2.5 text-right">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-white/10">
-                    {adminRevenue.payouts.map((pay) => (
-                      <tr key={pay.id} className="text-slate-200">
-                        <td className="py-3 pr-4 font-semibold text-white">{pay.recipientName}</td>
-                        <td className="py-3 pr-4 capitalize">
-                          <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold">
-                            {pay.recipientType}
-                          </span>
-                        </td>
-                        <td className="py-3 pr-4 text-slate-300 max-w-[260px] truncate">{pay.reason}</td>
-                        <td className="py-3 pr-4 font-mono-tabular font-bold text-white">
-                          {formatCurrencyAmount(pay.amountInr, currency)}
-                        </td>
-                        <td className="py-3 pr-4">
-                          <span
-                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold capitalize ${
-                              pay.status === 'approved'
-                                ? 'bg-emerald-500/20 text-emerald-400'
-                                : pay.status === 'rejected'
-                                ? 'bg-rose-500/20 text-rose-400'
-                                : 'bg-amber-500/20 text-amber-300'
-                            }`}
-                          >
-                            {pay.status}
-                          </span>
-                        </td>
-                        <td className="py-3 text-right">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              disabled={pay.status === 'approved'}
-                              onClick={() => {
-                                play('success');
-                                onModeratePayout(pay.id, 'approved');
-                                logAction(`Approved payout to ${pay.recipientName} (₹${pay.amountInr})`);
-                                onToast(`Approved payout to ${pay.recipientName}`);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-400 hover:bg-emerald-500/30 disabled:opacity-35"
-                            >
-                              <CheckCircle2 className="w-3 h-3" />
-                              <span>Approve</span>
-                            </button>
-                            <button
-                              type="button"
-                              disabled={pay.status === 'rejected'}
-                              onClick={() => {
-                                play('delete');
-                                onModeratePayout(pay.id, 'rejected');
-                                logAction(`Rejected payout to ${pay.recipientName}`);
-                                onToast(`Rejected payout for ${pay.recipientName}`);
-                              }}
-                              className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-rose-400 hover:bg-rose-500/30 disabled:opacity-35"
-                            >
-                              <XCircle className="w-3 h-3" />
-                              <span>Reject</span>
-                            </button>
-                          </div>
-                        </td>
+              {adminRevenue.payouts.length === 0 ? (
+                <div className="rounded-xl border border-dashed border-white/10 p-6 text-center text-xs text-slate-400">
+                  No data yet — no payout requests recorded in Firestore.
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead>
+                      <tr className="border-b border-white/10 text-slate-400">
+                        <th className="py-2.5 pr-4">Recipient</th>
+                        <th className="py-2.5 pr-4">Role</th>
+                        <th className="py-2.5 pr-4">Reason</th>
+                        <th className="py-2.5 pr-4">Amount</th>
+                        <th className="py-2.5 pr-4">Status</th>
+                        <th className="py-2.5 text-right">Actions</th>
                       </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
+                    </thead>
+                    <tbody className="divide-y divide-white/10">
+                      {adminRevenue.payouts.map((pay) => (
+                        <tr key={pay.id} className="text-slate-200">
+                          <td className="py-3 pr-4 font-semibold text-white">{pay.recipientName}</td>
+                          <td className="py-3 pr-4 capitalize">
+                            <span className="rounded-md bg-white/10 px-2 py-0.5 text-[10px] font-bold">
+                              {pay.recipientType}
+                            </span>
+                          </td>
+                          <td className="py-3 pr-4 text-slate-300 max-w-[260px] truncate">{pay.reason}</td>
+                          <td className="py-3 pr-4 font-mono-tabular font-bold text-white">
+                            {formatCurrencyAmount(pay.amountInr, currency)}
+                          </td>
+                          <td className="py-3 pr-4">
+                            <span
+                              className={`rounded-full px-2 py-0.5 text-[10px] font-bold capitalize ${
+                                pay.status === 'approved'
+                                  ? 'bg-emerald-500/20 text-emerald-400'
+                                  : pay.status === 'rejected'
+                                  ? 'bg-rose-500/20 text-rose-400'
+                                  : 'bg-amber-500/20 text-amber-300'
+                              }`}
+                            >
+                              {pay.status}
+                            </span>
+                          </td>
+                          <td className="py-3 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={pay.status === 'approved'}
+                                onClick={() => {
+                                  play('success');
+                                  onModeratePayout(pay.id, 'approved');
+                                  logAction(`Approved payout to ${pay.recipientName} (₹${pay.amountInr})`);
+                                  onToast(`Approved payout to ${pay.recipientName}`);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-emerald-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-emerald-400 hover:bg-emerald-500/30 disabled:opacity-35"
+                              >
+                                <CheckCircle2 className="w-3 h-3" />
+                                <span>Approve</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={pay.status === 'rejected'}
+                                onClick={() => {
+                                  play('delete');
+                                  onModeratePayout(pay.id, 'rejected');
+                                  logAction(`Rejected payout to ${pay.recipientName}`);
+                                  onToast(`Rejected payout for ${pay.recipientName}`);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-lg bg-rose-500/20 px-2.5 py-1.5 text-[11px] font-semibold text-rose-400 hover:bg-rose-500/30 disabled:opacity-35"
+                              >
+                                <XCircle className="w-3 h-3" />
+                                <span>Reject</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
           </div>
         )}
 
         {tab === 'listings' && (
           <div className="space-y-6">
+            {/* India Cities Seed */}
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/60 border border-white/10 p-5 rounded-2xl">
               <div>
-                <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                <h3 className="font-display text-base font-bold text-white flex flex-wrap items-center gap-2">
                   <span>India Cities Dataset Seed</span>
-                  <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400">All 36 States & UTs</span>
+                  <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400">
+                    All 36 States &amp; UTs
+                  </span>
+                  <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-300 font-mono-tabular">
+                    {realStats ? realStats.totalCities : customCities.length} seeded in Firestore
+                  </span>
                 </h3>
                 <p className="text-xs text-slate-400 mt-1">
                   Import open-licensed districts, towns, and cities into Firestore for searchable location filtering.
@@ -1229,145 +1455,709 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
               </div>
               <button
                 type="button"
-                onClick={async () => {
-                  play('success');
-                  try {
-                    const count = await batchImportIndiaCitiesToFirestore();
-                    onToast(`Successfully seeded ${count} cities & districts to Firestore!`);
-                  } catch (e: any) {
-                    onToast(`City seed failed: ${e?.message || 'Unknown error'}`);
-                  }
+                onClick={() => {
+                  const runSeed = async () => {
+                    play('success');
+                    try {
+                      const count = await batchImportIndiaCitiesToFirestore();
+                      logAction(`Seeded ${count} India cities to Firestore`);
+                      onToast(`Successfully seeded ${count} cities & districts to Firestore!`);
+                      onCitiesImported?.();
+                    } catch (e: unknown) {
+                      const msg = e instanceof Error ? e.message : 'Unknown error';
+                      onToast(`City seed failed: ${msg}`, {
+                        retryLabel: 'Retry',
+                        onRetry: () => void runSeed(),
+                      });
+                    }
+                  };
+                  void runSeed();
                 }}
-                className="min-h-[40px] px-4 rounded-xl bg-cyan-500 font-semibold text-white hover:bg-cyan-400 transition inline-flex items-center gap-2 text-xs"
+                className="min-h-[40px] px-4 rounded-xl bg-cyan-500 font-semibold text-white hover:bg-cyan-400 transition inline-flex items-center gap-2 text-xs shrink-0"
               >
                 <Sparkles className="w-4 h-4" />
-                <span>Import Cities Dataset</span>
+                <span>Import cities</span>
               </button>
             </div>
 
-            <div className="space-y-4">
-              <h2 className="font-display text-lg font-bold">Listing Moderation Queue</h2>
-              {opportunities.length === 0 ? (
-                <div className="rounded-2xl border border-white/10 bg-slate-900/40 p-8 text-center space-y-3">
-                  <Clock className="w-8 h-8 text-slate-500 mx-auto" />
-                  <div className="font-display text-sm font-semibold text-slate-300">No pending or active listings in Firestore</div>
-                  <p className="text-xs text-slate-500">Use the city import above or organizers can submit new listings.</p>
-                </div>
+            {/* Pending Missing City Requests Queue */}
+            <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-5 space-y-3">
+              <div className="flex items-center justify-between">
+                <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                  <MapPin className="w-4 h-4 text-cyan-400" />
+                  <span>
+                    Pending City Requests ({cityRequests.filter((r) => r.status === 'pending').length})
+                  </span>
+                </h3>
+              </div>
+              {cityRequests.filter((r) => r.status === 'pending').length === 0 ? (
+                <p className="text-xs text-slate-400">
+                  No pending city requests. User requests appear here for Admin review before entering the picker.
+                </p>
               ) : (
-                <div className="space-y-3">
-                  {opportunities.map((opp) => (
-                    <div
-                      key={opp.id}
-                      className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
-                    >
-                      <div className="space-y-1">
+                <div className="space-y-2.5">
+                  {cityRequests
+                    .filter((r) => r.status === 'pending')
+                    .map((req) => (
+                      <div
+                        key={req.id}
+                        className="rounded-xl border border-white/10 bg-white/[0.03] p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      >
+                        <div className="text-xs">
+                          <div className="font-semibold text-white">
+                            {req.name}, {req.state}{' '}
+                            <span className="text-slate-400 font-normal">({req.district} district)</span>
+                          </div>
+                          <div className="text-slate-400 mt-0.5">
+                            Requested by {req.requestedByName || req.requestedBy}
+                          </div>
+                        </div>
                         <div className="flex items-center gap-2">
-                          <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-400 uppercase">
-                            {opp.category}
-                          </span>
-                          {opp.verifiedSource && (
-                            <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400 flex items-center gap-1">
-                              <BadgeCheck className="w-3 h-3" />
-                              <span>Verified Source</span>
-                            </span>
-                          )}
-                          <span className="rounded-md bg-amber-500/20 px-2 py-0.5 text-[10px] font-bold text-amber-400 uppercase">
-                            {opp.status}
-                          </span>
-                          <span className="text-xs text-slate-400">Organiser: {opp.organiser.name}</span>
-                        </div>
-                        <div className="font-display text-sm font-semibold text-white">{opp.title}</div>
-                        <div className="text-xs text-slate-400">
-                          {opp.city} · Deadline: {opp.deadlineISO?.slice(0, 10)}
-                        </div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {opp.status !== 'approved' && (
                           <button
                             type="button"
                             onClick={() => {
                               play('success');
-                              onUpdateOpportunityStatus(opp.id, 'approved');
-                              logAction(`Approved listing: ${opp.title}`);
-                              onToast(`Approved listing "${opp.title}"`);
+                              void onModerateCityRequest?.(req, 'approved');
+                              logAction(`Approved missing city request: ${req.name}, ${req.state}`);
                             }}
-                            className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/20 px-3 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/30 transition"
+                            className="rounded-lg bg-emerald-500/20 px-3 py-1.5 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/30"
                           >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>Approve</span>
+                            Approve &amp; Add to Cities
                           </button>
-                        )}
-                        {opp.status !== 'rejected' && (
                           <button
                             type="button"
                             onClick={() => {
                               play('delete');
-                              onUpdateOpportunityStatus(opp.id, 'rejected');
-                              logAction(`Rejected listing: ${opp.title}`);
-                              onToast(`Rejected listing "${opp.title}"`);
+                              void onModerateCityRequest?.(req, 'rejected');
+                              logAction(`Rejected city request: ${req.name}, ${req.state}`);
                             }}
-                            className="min-h-[38px] inline-flex items-center gap-1 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-400 hover:bg-rose-500/30 transition"
+                            className="rounded-lg bg-rose-500/20 px-3 py-1.5 text-xs font-semibold text-rose-400 hover:bg-rose-500/30"
                           >
-                            <XCircle className="w-3.5 h-3.5" />
-                            <span>Reject</span>
+                            Reject
                           </button>
-                        )}
+                        </div>
                       </div>
-                    </div>
-                  ))}
+                    ))}
                 </div>
               )}
+            </div>
+
+            {/* Admin Add Listing Form */}
+            <div className="rounded-2xl border border-cyan-500/30 bg-slate-900/70 p-5 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h3 className="font-display text-base font-bold text-white flex items-center gap-2">
+                    <PlusCircle className="w-4 h-4 text-cyan-400" />
+                    <span>Add listing (Admin Verified Source)</span>
+                  </h3>
+                  <p className="text-xs text-slate-400">
+                    Publishes directly as approved with a Verified source badge.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowAddForm((v) => !v)}
+                  className="min-h-[38px] rounded-xl bg-cyan-500 px-4 text-xs font-semibold text-white hover:bg-cyan-400 transition"
+                >
+                  {showAddForm ? 'Hide Form' : 'Add listing'}
+                </button>
+              </div>
+
+              {showAddForm && (
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!newListing.title.trim() || !newListing.organiserName.trim()) {
+                      onToast('Title and Organiser Name are required.');
+                      return;
+                    }
+                    if (!/^https?:\/\/.+/i.test(newListing.applyLink) || !/^https?:\/\/.+/i.test(newListing.sourceUrl)) {
+                      onToast('Apply link and Source URL must both start with http:// or https://');
+                      return;
+                    }
+                    const submitAdminOpp = async () => {
+                      setSavingListing(true);
+                      try {
+                        const deadlineISO = new Date(`${newListing.deadlineDate}T23:59:00`).toISOString();
+                        await onCreateAdminListing?.({
+                          title: newListing.title.trim(),
+                          organiserName: newListing.organiserName.trim(),
+                          category: newListing.category,
+                          eventType: newListing.eventType,
+                          mode: newListing.mode,
+                          city: newListing.mode === 'online' ? 'Online' : newListing.city,
+                          state: newListing.mode === 'online' ? undefined : newListing.state,
+                          district: newListing.mode === 'online' ? undefined : newListing.district,
+                          lat: newListing.mode === 'online' ? 20.5937 : newListing.lat,
+                          lng: newListing.mode === 'online' ? 78.9629 : newListing.lng,
+                          deadlineISO,
+                          applyLink: newListing.applyLink.trim(),
+                          sourceUrl: newListing.sourceUrl.trim(),
+                          contactEmail: newListing.contactEmail.trim() || undefined,
+                          isFree: !newListing.isPaid,
+                          isPaidOpportunity: newListing.isPaid,
+                          paidAmountInr: newListing.isPaid ? Math.max(0, newListing.paidAmountInr) : 0,
+                          description: newListing.description.trim() || newListing.title.trim(),
+                        });
+                        logAction(`Published admin verified listing: ${newListing.title.trim()}`);
+                        setShowAddForm(false);
+                        setNewListing((prev) => ({
+                          ...prev,
+                          title: '',
+                          applyLink: '',
+                          sourceUrl: '',
+                          contactEmail: '',
+                          description: '',
+                        }));
+                      } finally {
+                        setSavingListing(false);
+                      }
+                    };
+                    void submitAdminOpp();
+                  }}
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs pt-2 border-t border-white/10"
+                >
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Title *</label>
+                    <input
+                      type="text"
+                      required
+                      value={newListing.title}
+                      onChange={(e) => setNewListing((p) => ({ ...p, title: e.target.value }))}
+                      className="w-full min-h-[38px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Organiser *</label>
+                    <input
+                      type="text"
+                      required
+                      value={newListing.organiserName}
+                      onChange={(e) => setNewListing((p) => ({ ...p, organiserName: e.target.value }))}
+                      className="w-full min-h-[38px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Type</label>
+                    <select
+                      value={newListing.eventType}
+                      onChange={(e) => setNewListing((p) => ({ ...p, eventType: e.target.value as EventType }))}
+                      className="w-full min-h-[38px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                    >
+                      {EVENT_TYPES.map((et) => (
+                        <option key={et.id} value={et.id}>
+                          {et.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Category</label>
+                    <select
+                      value={newListing.category}
+                      onChange={(e) => setNewListing((p) => ({ ...p, category: e.target.value as InterestCategory }))}
+                      className="w-full min-h-[38px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                    >
+                      {INTEREST_CATEGORIES.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.id}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-slate-300 font-semibold mb-1">City or Online</label>
+                    <IndiaLocationPicker
+                      value={newListing.mode === 'online' ? 'Online' : newListing.city}
+                      selectedMode={newListing.mode === 'online' ? 'online' : 'city'}
+                      allowAnywhere={false}
+                      allowOnline
+                      compact
+                      customCities={customCities}
+                      isAuthenticated={isAdmin}
+                      onSelect={(sel) => {
+                        if (sel.mode === 'online') {
+                          setNewListing((p) => ({ ...p, mode: 'online', city: 'Online' }));
+                        } else {
+                          setNewListing((p) => ({
+                            ...p,
+                            mode: 'in-person',
+                            city: sel.city,
+                            state: sel.state || p.state,
+                            district: sel.district || p.district,
+                            lat: sel.lat ?? p.lat,
+                            lng: sel.lng ?? p.lng,
+                          }));
+                        }
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Deadline Date *</label>
+                    <input
+                      type="date"
+                      required
+                      value={newListing.deadlineDate}
+                      onChange={(e) => setNewListing((p) => ({ ...p, deadlineDate: e.target.value }))}
+                      className="w-full min-h-[38px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Contact Email</label>
+                    <input
+                      type="email"
+                      value={newListing.contactEmail}
+                      onChange={(e) => setNewListing((p) => ({ ...p, contactEmail: e.target.value }))}
+                      className="w-full min-h-[38px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Apply Link * (https://...)</label>
+                    <input
+                      type="url"
+                      required
+                      value={newListing.applyLink}
+                      onChange={(e) => setNewListing((p) => ({ ...p, applyLink: e.target.value }))}
+                      placeholder="https://..."
+                      className="w-full min-h-[38px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-slate-300 font-semibold mb-1">Source URL * (https://...)</label>
+                    <input
+                      type="url"
+                      required
+                      value={newListing.sourceUrl}
+                      onChange={(e) => setNewListing((p) => ({ ...p, sourceUrl: e.target.value }))}
+                      placeholder="https://..."
+                      className="w-full min-h-[38px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                    />
+                  </div>
+                  <div className="flex items-center gap-4">
+                    <label className="inline-flex items-center gap-2 font-semibold text-slate-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={newListing.isPaid}
+                        onChange={(e) => setNewListing((p) => ({ ...p, isPaid: e.target.checked }))}
+                        className="h-4 w-4 accent-cyan-400"
+                      />
+                      <span>Paid Opportunity</span>
+                    </label>
+                    {newListing.isPaid && (
+                      <input
+                        type="number"
+                        min={0}
+                        value={newListing.paidAmountInr}
+                        onChange={(e) => setNewListing((p) => ({ ...p, paidAmountInr: Number(e.target.value) || 0 }))}
+                        placeholder="Amount ₹"
+                        className="w-32 min-h-[36px] rounded-xl border border-white/15 bg-slate-950 px-3 font-mono-tabular text-white"
+                      />
+                    )}
+                  </div>
+                  <div className="sm:col-span-2">
+                    <label className="block text-slate-300 font-semibold mb-1">Description *</label>
+                    <textarea
+                      rows={3}
+                      required
+                      value={newListing.description}
+                      onChange={(e) => setNewListing((p) => ({ ...p, description: e.target.value }))}
+                      className="w-full rounded-xl border border-white/15 bg-slate-950 p-3 text-white"
+                    />
+                  </div>
+                  <div className="sm:col-span-2 flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowAddForm(false)}
+                      className="min-h-[38px] rounded-xl border border-white/15 px-4 text-slate-300"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={savingListing}
+                      className="min-h-[38px] rounded-xl bg-emerald-500 px-5 font-bold text-slate-950 hover:bg-emerald-400 disabled:opacity-50"
+                    >
+                      {savingListing ? 'Publishing...' : 'Publish Verified Listing'}
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+
+            {/* Listing Moderation Queue */}
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-lg font-bold">Listing Moderation Queue</h2>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {(['all', 'pending', 'approved', 'rejected', 'expired'] as const).map((statusKey) => (
+                    <button
+                      key={statusKey}
+                      type="button"
+                      onClick={() => setListingFilter(statusKey)}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-semibold capitalize ${
+                        listingFilter === statusKey
+                          ? 'bg-cyan-500 text-white'
+                          : 'bg-white/5 text-slate-400 hover:text-white'
+                      }`}
+                    >
+                      {statusKey}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              {(() => {
+                const filtered = opportunities.filter((o) =>
+                  listingFilter === 'all' ? true : (o.status || 'pending') === listingFilter
+                );
+                if (filtered.length === 0) {
+                  return (
+                    <div className="rounded-2xl border border-white/10 bg-slate-900/40 p-8 text-center space-y-3">
+                      <Clock className="w-8 h-8 text-slate-500 mx-auto" />
+                      <div className="font-display text-sm font-semibold text-slate-300">
+                        No {listingFilter === 'all' ? '' : listingFilter} listings in Firestore
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Use the &ldquo;Add listing&rdquo; button above or wait for organisers to submit opportunities.
+                      </p>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div className="space-y-3">
+                    {filtered.map((opp) => (
+                      <div
+                        key={opp.id}
+                        className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 space-y-3"
+                      >
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                          <div className="space-y-1 min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="rounded-md bg-cyan-500/20 px-2 py-0.5 text-[10px] font-bold text-cyan-400 uppercase">
+                                {opp.category}
+                              </span>
+                              {opp.verifiedSource && (
+                                <span className="rounded-md bg-emerald-500/20 px-2 py-0.5 text-[10px] font-bold text-emerald-400 flex items-center gap-1">
+                                  <BadgeCheck className="w-3 h-3" />
+                                  <span>Verified source</span>
+                                </span>
+                              )}
+                              <span
+                                className={`rounded-md px-2 py-0.5 text-[10px] font-bold uppercase ${
+                                  opp.status === 'approved'
+                                    ? 'bg-emerald-500/20 text-emerald-400'
+                                    : opp.status === 'rejected'
+                                      ? 'bg-rose-500/20 text-rose-400'
+                                      : 'bg-amber-500/20 text-amber-400'
+                                }`}
+                              >
+                                {opp.status || 'pending'}
+                              </span>
+                              <span className="text-xs text-slate-400">Organiser: {opp.organiser.name}</span>
+                            </div>
+                            <div className="font-display text-sm font-semibold text-white">{opp.title}</div>
+                            <div className="text-xs text-slate-400">
+                              {opp.city} · Deadline: {opp.deadlineISO?.slice(0, 10)}
+                              {opp.sourceUrl && (
+                                <>
+                                  {' · '}
+                                  <a
+                                    href={opp.sourceUrl}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-cyan-400 hover:underline"
+                                  >
+                                    Source URL
+                                  </a>
+                                </>
+                              )}
+                            </div>
+                            {opp.status === 'rejected' && opp.rejectionReason && (
+                              <div className="text-xs text-rose-400">
+                                Reason: {opp.rejectionReason}
+                              </div>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-2 shrink-0">
+                            {opp.status !== 'approved' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  play('success');
+                                  onUpdateOpportunityStatus(opp.id, 'approved');
+                                  logAction(`Approved listing: ${opp.title}`);
+                                }}
+                                className="min-h-[36px] inline-flex items-center gap-1 rounded-xl bg-emerald-500/20 px-3 text-xs font-semibold text-emerald-400 hover:bg-emerald-500/30 transition"
+                              >
+                                <CheckCircle2 className="w-3.5 h-3.5" />
+                                <span>Approve</span>
+                              </button>
+                            )}
+                            {opp.status !== 'rejected' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setRejectingId(rejectingId === opp.id ? null : opp.id);
+                                  setRejectReason('');
+                                }}
+                                className="min-h-[36px] inline-flex items-center gap-1 rounded-xl bg-rose-500/20 px-3 text-xs font-semibold text-rose-400 hover:bg-rose-500/30 transition"
+                              >
+                                <XCircle className="w-3.5 h-3.5" />
+                                <span>Reject</span>
+                              </button>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                if (editingOppId === opp.id) {
+                                  setEditingOppId(null);
+                                  setEditDraft(null);
+                                } else {
+                                  setEditingOppId(opp.id);
+                                  setEditDraft({
+                                    title: opp.title,
+                                    organiserName: opp.organiser.name,
+                                    city: opp.city,
+                                    deadlineDate: opp.deadlineISO?.slice(0, 10) || '',
+                                    applyLink: opp.applyLink || '',
+                                    sourceUrl: opp.sourceUrl || '',
+                                    contactEmail: opp.contactEmail || '',
+                                    description: opp.description,
+                                  });
+                                }
+                              }}
+                              className="min-h-[36px] inline-flex items-center gap-1 rounded-xl bg-white/10 px-3 text-xs font-semibold text-slate-200 hover:bg-white/20 transition"
+                            >
+                              <Edit3 className="w-3.5 h-3.5" />
+                              <span>Edit</span>
+                            </button>
+                            {onDeleteOpportunity && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  play('delete');
+                                  void onDeleteOpportunity(opp.id);
+                                  logAction(`Deleted listing: ${opp.title}`);
+                                }}
+                                className="min-h-[36px] inline-flex items-center gap-1 rounded-xl bg-rose-500/10 px-2.5 text-xs font-semibold text-rose-400 hover:bg-rose-500/25 transition"
+                                aria-label={`Delete ${opp.title}`}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        {rejectingId === opp.id && (
+                          <div className="flex flex-col sm:flex-row gap-2 pt-2 border-t border-white/10">
+                            <input
+                              type="text"
+                              value={rejectReason}
+                              onChange={(e) => setRejectReason(e.target.value)}
+                              placeholder="Enter rejection reason sent to the organiser..."
+                              className="flex-1 min-h-[36px] rounded-xl border border-rose-500/40 bg-slate-950 px-3 text-xs text-white"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => {
+                                const reason = rejectReason.trim() || 'Incomplete or unverified details';
+                                play('delete');
+                                onUpdateOpportunityStatus(opp.id, 'rejected', reason);
+                                logAction(`Rejected listing "${opp.title}" (${reason})`);
+                                setRejectingId(null);
+                                setRejectReason('');
+                              }}
+                              className="min-h-[36px] rounded-xl bg-rose-500 px-4 text-xs font-bold text-white"
+                            >
+                              Confirm Rejection
+                            </button>
+                          </div>
+                        )}
+
+                        {editingOppId === opp.id && editDraft && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-3 border-t border-white/10 text-xs">
+                            <input
+                              type="text"
+                              value={editDraft.title}
+                              onChange={(e) => setEditDraft({ ...editDraft, title: e.target.value })}
+                              placeholder="Title"
+                              className="min-h-[36px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                            />
+                            <input
+                              type="text"
+                              value={editDraft.organiserName}
+                              onChange={(e) => setEditDraft({ ...editDraft, organiserName: e.target.value })}
+                              placeholder="Organiser"
+                              className="min-h-[36px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                            />
+                            <input
+                              type="text"
+                              value={editDraft.city}
+                              onChange={(e) => setEditDraft({ ...editDraft, city: e.target.value })}
+                              placeholder="City or Online"
+                              className="min-h-[36px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                            />
+                            <input
+                              type="date"
+                              value={editDraft.deadlineDate}
+                              onChange={(e) => setEditDraft({ ...editDraft, deadlineDate: e.target.value })}
+                              className="min-h-[36px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                            />
+                            <input
+                              type="url"
+                              value={editDraft.applyLink}
+                              onChange={(e) => setEditDraft({ ...editDraft, applyLink: e.target.value })}
+                              placeholder="Apply Link"
+                              className="min-h-[36px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                            />
+                            <input
+                              type="url"
+                              value={editDraft.sourceUrl}
+                              onChange={(e) => setEditDraft({ ...editDraft, sourceUrl: e.target.value })}
+                              placeholder="Source URL"
+                              className="min-h-[36px] rounded-xl border border-white/15 bg-slate-950 px-3 text-white"
+                            />
+                            <textarea
+                              rows={2}
+                              value={editDraft.description}
+                              onChange={(e) => setEditDraft({ ...editDraft, description: e.target.value })}
+                              placeholder="Description"
+                              className="sm:col-span-2 rounded-xl border border-white/15 bg-slate-950 p-2.5 text-white"
+                            />
+                            <div className="sm:col-span-2 flex justify-end gap-2">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingOppId(null);
+                                  setEditDraft(null);
+                                }}
+                                className="min-h-[34px] rounded-xl border border-white/15 px-3 text-slate-300"
+                              >
+                                Cancel
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const cityMatch =
+                                    editDraft.city.toLowerCase() !== 'online'
+                                      ? resolveIndiaCity(editDraft.city, customCities)
+                                      : undefined;
+                                  void onEditOpportunity?.(opp.id, {
+                                    title: editDraft.title.trim(),
+                                    organiserName: editDraft.organiserName.trim(),
+                                    city: editDraft.city.trim(),
+                                    state: cityMatch?.state,
+                                    district: cityMatch?.district,
+                                    deadlineISO: editDraft.deadlineDate
+                                      ? new Date(`${editDraft.deadlineDate}T23:59:00`).toISOString()
+                                      : opp.deadlineISO,
+                                    applyLink: editDraft.applyLink.trim() || undefined,
+                                    sourceUrl: editDraft.sourceUrl.trim() || undefined,
+                                    contactEmail: editDraft.contactEmail.trim() || undefined,
+                                    description: editDraft.description.trim(),
+                                  });
+                                  logAction(`Edited listing "${editDraft.title.trim()}"`);
+                                  setEditingOppId(null);
+                                  setEditDraft(null);
+                                }}
+                                className="min-h-[34px] rounded-xl bg-cyan-500 px-4 font-semibold text-white"
+                              >
+                                Save Changes
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
             </div>
           </div>
         )}
 
         {tab === 'organisers' && (
           <div className="space-y-4">
-            <h2 className="font-display text-lg font-bold">Organiser Verification Requests</h2>
-            <div className="space-y-3">
-              {['CivicLabs India', 'OpenBuilders', 'StudioK', 'Bandra Collective'].map((org, idx) => (
-                <div
-                  key={org}
-                  className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 flex items-center justify-between"
-                >
-                  <div className="flex items-center gap-3">
-                    <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-400 font-bold">
-                      {org.slice(0, 2).toUpperCase()}
-                    </div>
-                    <div>
-                      <div className="font-display text-sm font-semibold text-white flex items-center gap-1.5">
-                        <span>{org}</span>
-                        {idx < 2 && <BadgeCheck className="w-4 h-4 text-cyan-400" />}
-                      </div>
-                      <div className="text-xs text-slate-400">
-                        Status: {idx < 2 ? 'Verified' : 'Pending Verification'}
-                      </div>
-                    </div>
+            <h2 className="font-display text-lg font-bold">Organiser Verification Queue</h2>
+            {(() => {
+              const orgMap = new Map<
+                string,
+                { id: string; name: string; city: string; verified: boolean; count: number }
+              >();
+              opportunities.forEach((o) => {
+                const key = o.organiser.name.trim() || o.organiser.id;
+                const existing = orgMap.get(key);
+                if (existing) {
+                  existing.count += 1;
+                  if (o.organiser.verified || o.verifiedSource) existing.verified = true;
+                } else {
+                  orgMap.set(key, {
+                    id: o.organiser.id,
+                    name: o.organiser.name,
+                    city: o.city,
+                    verified: Boolean(o.organiser.verified || o.verifiedSource),
+                    count: 1,
+                  });
+                }
+              });
+              const orgList = Array.from(orgMap.values());
+              if (orgList.length === 0) {
+                return (
+                  <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-8 text-center text-xs text-slate-400">
+                    No organisers registered yet. Real organisers appear here once they submit listings.
                   </div>
-                  {idx >= 2 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        play('success');
-                        onVerifyOrganiser(`org-${idx}`);
-                        logAction(`Granted verified badge to ${org}`);
-                        onToast(`Granted Verified Badge to ${org}!`);
-                      }}
-                      className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 text-xs font-semibold text-white hover:bg-cyan-400 transition"
+                );
+              }
+              return (
+                <div className="space-y-3">
+                  {orgList.map((org) => (
+                    <div
+                      key={org.name}
+                      className="rounded-2xl border border-white/10 bg-slate-900/60 p-4 flex items-center justify-between"
                     >
-                      <BadgeCheck className="w-4 h-4" />
-                      <span>Verify Organiser</span>
-                    </button>
-                  )}
+                      <div className="flex items-center gap-3">
+                        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-400 font-bold">
+                          {org.name.slice(0, 2).toUpperCase()}
+                        </div>
+                        <div>
+                          <div className="font-display text-sm font-semibold text-white flex items-center gap-1.5">
+                            <span>{org.name}</span>
+                            {org.verified && <BadgeCheck className="w-4 h-4 text-cyan-400" />}
+                          </div>
+                          <div className="text-xs text-slate-400">
+                            {org.city} · {org.count} listing(s) · Status:{' '}
+                            {org.verified ? 'Verified' : 'Pending Verification'}
+                          </div>
+                        </div>
+                      </div>
+                      {!org.verified && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            play('success');
+                            onVerifyOrganiser(org.id);
+                            logAction(`Granted verified badge to ${org.name}`);
+                            onToast(`Granted Verified Badge to ${org.name}!`);
+                          }}
+                          className="min-h-[38px] inline-flex items-center gap-1.5 rounded-xl bg-cyan-500 px-3.5 text-xs font-semibold text-white hover:bg-cyan-400 transition"
+                        >
+                          <BadgeCheck className="w-4 h-4" />
+                          <span>Verify Organiser</span>
+                        </button>
+                      )}
+                    </div>
+                  ))}
                 </div>
-              ))}
-            </div>
+              );
+            })()}
           </div>
         )}
 
         {tab === 'users' && (
           <div className="space-y-6">
-            <h2 className="font-display text-lg font-bold">User Ranks & Points Administration</h2>
+            <h2 className="font-display text-lg font-bold">User Wallets, Ranks & Points Administration</h2>
             <div className="rounded-2xl border border-white/10 bg-slate-900/60 p-6 space-y-6">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-white/10">
                 <div>
@@ -1375,22 +2165,60 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
                     {profile.name} (@{profile.username})
                   </div>
                   <div className="text-xs text-slate-400">
-                    {profile.email} · Current Rank:{' '}
+                    {profile.email} · Target Rank:{' '}
                     <span className="text-cyan-400 font-bold">{currentRank}</span>
                   </div>
                 </div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold text-slate-300">Launch Points (XP):</span>
+                  <span className="text-xs font-semibold text-slate-300">Wallet Points:</span>
                   <span className="font-mono-tabular text-lg font-bold text-amber-400">
                     {simulatedPoints} PTS
                   </span>
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Select User Account
+                  </label>
+                  <select
+                    value={targetWalletUid}
+                    onChange={(e) => setTargetWalletUid(e.target.value)}
+                    className="w-full min-h-[40px] rounded-xl border border-white/15 bg-slate-950 px-3 text-xs text-white"
+                  >
+                    {authUserUid && (
+                      <option value={authUserUid}>
+                        My Account ({authUserEmail || authUserUid})
+                      </option>
+                    )}
+                    {firestoreMembers
+                      .filter((m) => m.uid !== authUserUid)
+                      .map((m) => (
+                        <option key={m.uid} value={m.uid}>
+                          {m.name} (@{m.username}) — {m.uid.slice(0, 8)}
+                        </option>
+                      ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold text-slate-300 mb-1">
+                    Or Enter User UID Directly
+                  </label>
+                  <input
+                    type="text"
+                    value={targetWalletUid}
+                    onChange={(e) => setTargetWalletUid(e.target.value.trim())}
+                    placeholder="Firebase UID"
+                    className="w-full min-h-[40px] rounded-xl border border-white/15 bg-slate-950 px-3 font-mono-tabular text-xs text-white"
+                  />
+                </div>
+              </div>
+
               <div className="space-y-3">
                 <div className="flex items-center justify-between text-xs">
                   <span className="font-semibold text-slate-300">
-                    Adjust User Points & Test Rank Progression
+                    Adjust User Wallet Points (Admin Override)
                   </span>
                   <span className="font-mono-tabular text-cyan-400 font-bold">
                     {simulatedPoints} / 1200 XP
@@ -1421,14 +2249,40 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
               <div className="pt-2">
                 <button
                   type="button"
+                  disabled={savingWallet || !targetWalletUid}
                   onClick={() => {
-                    play('success');
-                    logAction(`Updated user XP to ${simulatedPoints} (Rank: ${currentRank})`);
-                    onToast(`Successfully updated user rank to ${currentRank}!`);
+                    const saveWallet = async () => {
+                      if (!targetWalletUid) return;
+                      setSavingWallet(true);
+                      try {
+                        const savedPts = await setWalletPointsAsAdmin(
+                          targetWalletUid,
+                          simulatedPoints,
+                          currentRank
+                        );
+                        play('success');
+                        if (targetWalletUid === authUserUid) {
+                          onAdminUpdateOwnPoints?.(savedPts);
+                        }
+                        logAction(
+                          `Adjusted wallet for ${targetWalletUid} to ${savedPts} pts (Rank: ${currentRank})`
+                        );
+                        onToast(`Updated wallet to ${savedPts} pts (${currentRank})!`);
+                      } catch {
+                        play('error');
+                        onToast('Failed to update wallet in Firestore.', {
+                          retryLabel: 'Retry',
+                          onRetry: () => void saveWallet(),
+                        });
+                      } finally {
+                        setSavingWallet(false);
+                      }
+                    };
+                    void saveWallet();
                   }}
-                  className="min-h-[42px] rounded-xl bg-cyan-500 px-5 text-xs font-semibold text-white hover:bg-cyan-400 transition"
+                  className="min-h-[42px] rounded-xl bg-cyan-500 px-5 text-xs font-semibold text-white hover:bg-cyan-400 transition disabled:opacity-50"
                 >
-                  Save Rank & Points to Profile
+                  {savingWallet ? 'Saving Wallet...' : 'Save Wallet & Rank to Firestore'}
                 </button>
               </div>
             </div>
@@ -1503,7 +2357,7 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
                 {[
                   { key: 'aiCopilot', label: 'NOVA AI Copilot Assistant', desc: 'Enable generative assistant drawer' },
                   { key: 'soundEngine', label: 'Web Audio Sound Engine', desc: 'Pentatonic cues & ambient loop' },
-                  { key: 'pwaSync', label: 'PWA Offline & Cloud Sync', desc: 'Background persistence & sync' },
+                  { key: 'pwaSync', label: 'Cloud Sync', desc: 'Firestore account & ledger persistence' },
                   { key: 'betaRegistration', label: 'Beta Event Registrations', desc: 'Early access ticketing flow' },
                 ].map((flag) => {
                   const active = featureFlags[flag.key as keyof typeof featureFlags];
@@ -1649,7 +2503,7 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
         {tab === 'logs' && (
           <div className="space-y-4">
             <div className="flex items-center justify-between">
-              <h2 className="font-display text-lg font-bold">System Audit Logs & Telemetry</h2>
+              <h2 className="font-display text-lg font-bold">Admin Audit Logs</h2>
               <button
                 type="button"
                 onClick={() => {

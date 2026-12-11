@@ -24,6 +24,7 @@ import {
   Inbox,
   LogIn,
   LogOut,
+  MapPin,
   Megaphone,
   Menu,
   MessageSquareHeart,
@@ -75,47 +76,73 @@ import { SettingsProvider, useSettings } from './context/SettingsContext';
 import { BADGE_DEFINITIONS, LAUNCH_PERKS } from './data/categories';
 import {
   DEFAULT_ECONOMY_CONFIG,
-  INITIAL_ADMIN_REVENUE,
+  DEMO_ADMIN_REVENUE,
+  DEMO_FLAGGED_ACTIVITY,
+  DEMO_ORGANISER_INVOICES,
+  DEMO_WITHDRAWAL_REQUESTS,
+  EMPTY_ADMIN_REVENUE,
   INITIAL_AMBASSADOR_APPLICATION,
-  INITIAL_FLAGGED_ACTIVITY,
-  INITIAL_MENTOR_BOOKINGS,
-  INITIAL_ORGANISER_INVOICES,
-  INITIAL_WITHDRAWAL_REQUESTS,
   pointsToCurrencyInr,
 } from './data/earningData';
-import { INITIAL_ORGANISER_APPLICANTS } from './data/socialData';
+import { DEMO_ORGANISER_APPLICANTS } from './data/socialData';
 import { auth, testFirestoreConnection } from './firebase';
 import { useSound } from './hooks/useSound';
 import { t } from './i18n/translations';
 import {
-  batchImportIndiaCitiesToFirestore,
+  awardPointsToUserWallet,
   createOpportunityInFirestore,
+  createUserNotificationInFirestore,
+  deleteOpportunityInFirestore,
+  fetchAllOpportunitiesForAdmin,
   fetchApprovedOpportunities,
+  fetchCitiesFromFirestore,
+  fetchCityRequestsFromFirestore,
   fetchEconomyConfigFromFirestore,
+  fetchFlaggedActivityForAdmin,
+  fetchInvoicesFromFirestore,
+  fetchOrganiserOpportunities,
   fetchRealAdminRevenueData,
   fetchRealAdminStats,
+  fetchReportsForAdmin,
+  fetchUserCityAlerts,
+  fetchUserNotificationsFromFirestore,
+  fetchWithdrawalsForAdmin,
+  isOpportunityExpired,
+  markAllUserNotificationsReadInFirestore,
+  moderateAdminPromotionInFirestore,
+  moderateCityRequestInFirestore,
   moderateOpportunityInFirestore,
+  OpportunityWritePayload,
+  saveAdminPlanConfigToFirestore,
   saveEconomyConfigToFirestore,
   saveMentorBookingToFirestore,
   saveOrganiserInvoiceToFirestore,
   saveWalletTransactionToFirestore,
   submitAbuseReportToFirestore,
+  submitCityRequestToFirestore,
   submitFeedbackToFirestore,
-  submitWithdrawalToFirestore,
   syncUserProfileToFirestore,
+  toggleCityAlertInFirestore,
+  updateFlagStatusInFirestore,
+  updateReportStatusInFirestore,
+  updateWithdrawalStatusInFirestore,
 } from './services/firebaseSync';
 import {
   AbuseReport,
   ActivePage,
   AdminPromotionItem,
+  AdminRealStats,
   AllSettings,
   AmbassadorApplication,
   AppState,
+  CityAlert,
+  CityRequest,
   CurrencyCode,
   DailyChallengeItem,
   DeadlineReminderLead,
   EconomyConfig,
   FeedbackSubmission,
+  IndiaCity,
   LegalSectionId,
   MentorBooking,
   Opportunity,
@@ -131,7 +158,6 @@ import {
   UserProfile,
   UserRole,
   WalletTransaction,
-  WithdrawalRequest,
 } from './types/launchpad';
 import { CertificateModal } from './components/CertificateModal';
 import { trackEvent } from './utils/analytics';
@@ -199,6 +225,9 @@ const RewardsStorePage = lazy(() =>
 const AmbassadorPage = lazy(() =>
   import('./components/AmbassadorPage').then((m) => ({ default: m.AmbassadorPage }))
 );
+const CityPage = lazy(() =>
+  import('./components/CityPage').then((m) => ({ default: m.CityPage }))
+);
 
 function AppShell({
   state,
@@ -229,57 +258,178 @@ function AppShell({
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const [infoModal, setInfoModal] = useState<'how' | 'safety' | null>(null);
-  const [toast, setToast] = useState<{ message: string; undoId?: string } | null>(null);
+  const [toast, setToast] = useState<{
+    message: string;
+    undoId?: string;
+    retryLabel?: string;
+    onRetry?: () => void;
+  } | null>(null);
   const [sharedOppIds, setSharedOppIds] = useState<string[]>([]);
   const [referralAwarded, setReferralAwarded] = useState(false);
   const [selectedCertificateReg, setSelectedCertificateReg] = useState<RegistrationRecord | null>(null);
   const [sharedPortfolioUser, setSharedPortfolioUser] = useState<string | null>(null);
   const [streakPopoverOpen, setStreakPopoverOpen] = useState(false);
   const [adminDemoData, setAdminDemoData] = useState(false);
+  const [customCities, setCustomCities] = useState<IndiaCity[]>([]);
+  const [organiserOpportunities, setOrganiserOpportunities] = useState<Opportunity[]>([]);
+  const [adminOpportunities, setAdminOpportunities] = useState<Opportunity[]>([]);
+  const [realAdminStats, setRealAdminStats] = useState<AdminRealStats | undefined>(undefined);
+  const [cityRequests, setCityRequests] = useState<CityRequest[]>([]);
+  const [cityAlerts, setCityAlerts] = useState<CityAlert[]>([]);
+  const [selectedCityHub, setSelectedCityHub] = useState<{ cityName: string; stateName?: string } | null>(null);
 
-  useEffect(() => {
+  const toastTimerRef = useRef<number | null>(null);
+  const gChordTimerRef = useRef<number | null>(null);
+  const gChordActiveRef = useRef(false);
+  const prevLevelRef = useRef(Math.floor(state.profile.points / 100) + 1);
+  const lastWalletAwardAtRef = useRef<number>(0);
+  const pendingRefCodeRef = useRef<string | null>(null);
+
+  const showToast = useCallback(
+    (
+      message: string,
+      undoIdOrOptions?: string | { undoId?: string; retryLabel?: string; onRetry?: () => void }
+    ) => {
+      if (toastTimerRef.current) {
+        window.clearTimeout(toastTimerRef.current);
+      }
+      const opts =
+        typeof undoIdOrOptions === 'string'
+          ? { undoId: undoIdOrOptions }
+          : undoIdOrOptions || {};
+      setToast({ message, ...opts });
+      toastTimerRef.current = window.setTimeout(() => {
+        setToast((prev) => (prev?.message === message ? null : prev));
+      }, opts.onRetry ? 8000 : 3600);
+    },
+    []
+  );
+
+  const loadEconomyConfig = useCallback(() => {
+    if (!firebaseUser) return;
     void fetchEconomyConfigFromFirestore()
       .then((cfg) => {
         setState((prev) => ({ ...prev, economyConfig: cfg }));
       })
-      .catch(() => {});
-    void fetchRealAdminRevenueData()
-      .then((rev) => {
-        setState((prev) => ({ ...prev, adminRevenue: rev }));
-      })
-      .catch(() => {});
-  }, [setState]);
+      .catch(() => {
+        showToast('Could not load economy settings from Firestore.', {
+          retryLabel: 'Retry',
+          onRetry: loadEconomyConfig,
+        });
+      });
+  }, [firebaseUser, setState, showToast]);
 
-  const gChordTimerRef = useRef<number | null>(null);
-  const gChordActiveRef = useRef(false);
-  const prevLevelRef = useRef(Math.floor(state.profile.points / 100) + 1);
+  const loadAdminWorkspaceData = useCallback(() => {
+    if (!firebaseUser || state.profile.role !== 'admin') return;
+    void Promise.all([
+      fetchRealAdminRevenueData(),
+      fetchAllOpportunitiesForAdmin(),
+      fetchRealAdminStats(),
+      fetchReportsForAdmin(),
+      fetchWithdrawalsForAdmin(),
+      fetchFlaggedActivityForAdmin(),
+      fetchInvoicesFromFirestore(true),
+      fetchCityRequestsFromFirestore(true),
+    ])
+      .then(([rev, allOpps, stats, reports, withdrawals, flags, invoices, cReqs]) => {
+        setAdminOpportunities(allOpps);
+        setRealAdminStats(stats);
+        setCityRequests(cReqs);
+        setState((prev) => ({
+          ...prev,
+          adminRevenue: rev,
+          abuseReports: reports,
+          withdrawalRequests: withdrawals,
+          flaggedActivities: flags,
+          organiserInvoices: invoices,
+        }));
+      })
+      .catch(() => {
+        showToast('Could not load admin workspace data from Firestore.', {
+          retryLabel: 'Retry',
+          onRetry: loadAdminWorkspaceData,
+        });
+      });
+  }, [firebaseUser, state.profile.role, setState, showToast]);
+
+  useEffect(() => {
+    void fetchCitiesFromFirestore()
+      .then((cities) => setCustomCities(cities))
+      .catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (firebaseUser) {
+      loadEconomyConfig();
+      void Promise.all([
+        fetchUserNotificationsFromFirestore(firebaseUser.uid),
+        fetchUserCityAlerts(firebaseUser.uid),
+        fetchOrganiserOpportunities(firebaseUser.uid),
+        fetchCityRequestsFromFirestore(false, firebaseUser.uid),
+        fetchInvoicesFromFirestore(false, firebaseUser.uid),
+      ])
+        .then(([notifs, alerts, orgOpps, myCityReqs, myInvoices]) => {
+          setCityAlerts(alerts);
+          setOrganiserOpportunities(orgOpps);
+          setCityRequests((prev) => (state.profile.role === 'admin' ? prev : myCityReqs));
+          setState((prev) => {
+            const seenNotifs = new Set(notifs.map((n) => n.id));
+            const mergedNotifs = [
+              ...notifs,
+              ...prev.notifications.filter((n) => !seenNotifs.has(n.id)),
+            ];
+            return {
+              ...prev,
+              notifications: mergedNotifs,
+              organiserInvoices:
+                state.profile.role === 'admin' ? prev.organiserInvoices : myInvoices,
+            };
+          });
+        })
+        .catch(() => undefined);
+    } else {
+      setCityAlerts([]);
+      setOrganiserOpportunities([]);
+      setAdminOpportunities([]);
+      setRealAdminStats(undefined);
+    }
+  }, [firebaseUser, loadEconomyConfig, setState, state.profile.role]);
+
+  useEffect(() => {
+    if (firebaseUser && state.profile.role === 'admin') {
+      loadAdminWorkspaceData();
+    }
+  }, [firebaseUser, state.profile.role, loadAdminWorkspaceData]);
 
   const reducedMotion =
     settings.animations.motionLevel !== 'full' || settings.accessibility.reducedMotion;
   const confettiEnabled = settings.animations.confetti && !reducedMotion;
 
-  // Unregister old service workers and clear caches on app start
-  useEffect(() => {
-    if (typeof window !== 'undefined') {
-      if ('serviceWorker' in navigator) {
-        navigator.serviceWorker.getRegistrations().then((registrations) => {
-          for (const reg of registrations) {
-            void reg.unregister();
-          }
-        }).catch(() => {});
-      }
-      if ('caches' in window) {
-        caches.keys().then((names) => {
-          for (const name of names) {
-            void caches.delete(name);
-          }
-        }).catch(() => {});
-      }
-    }
-  }, []);
-
   // Firebase Auth listener & automatic Firestore sync
   useEffect(() => {
+    const syncWithRetry = (user: FirebaseUser, profileSnapshot: UserProfile) => {
+      void syncUserProfileToFirestore(user, profileSnapshot)
+        .then((synced) => {
+          setState((p) => ({
+            ...p,
+            profile: {
+              ...p.profile,
+              role: synced.role,
+              points: synced.points,
+              rank: synced.rank || getUserRank(synced.points),
+              dailyEarnedPts: synced.dailyPoints,
+              lastAccrualDate: synced.dailyDate,
+            },
+          }));
+        })
+        .catch(() => {
+          showToast('Could not sync your profile with Firestore.', {
+            retryLabel: 'Retry',
+            onRetry: () => syncWithRetry(user, profileSnapshot),
+          });
+        });
+    };
+
     const unsub = onAuthStateChanged(auth, (user) => {
       setFirebaseUser(user);
       setAuthReady(true);
@@ -287,39 +437,32 @@ function AppShell({
         setEnteredSession(true);
         void testFirestoreConnection();
         setState((prev) => {
-          const userEmail = (user.email || prev.profile.email || '').toLowerCase().trim();
-          const isAdminEmail = userEmail === 'vyrnox028@gmail.com';
-          const nextProfile = {
+          const safeRole: UserRole =
+            prev.profile.role === 'organiser' ? 'organiser' : 'user';
+          const nextProfile: UserProfile = {
             ...prev.profile,
             name: user.displayName || prev.profile.name,
             email: user.email || prev.profile.email,
-            role: (isAdminEmail ? 'admin' : prev.profile.role) as UserRole,
+            role: safeRole,
             deviceId: prev.profile.deviceId || getOrCreateDeviceId(),
           };
-          void syncUserProfileToFirestore(user, nextProfile)
-            .then((synced) => {
-              if (synced?.role) {
-                setState((p) => ({
-                  ...p,
-                  profile: {
-                    ...p.profile,
-                    role: synced.role,
-                    points: typeof synced.points === 'number' ? synced.points : p.profile.points,
-                  },
-                }));
-              }
-            })
-            .catch(() => {});
+          syncWithRetry(user, nextProfile);
           return {
             ...prev,
             demoMode: false,
             profile: nextProfile,
           };
         });
+      } else {
+        setState((prev) =>
+          prev.profile.role === 'admin'
+            ? { ...prev, profile: { ...prev.profile, role: 'user' } }
+            : prev
+        );
       }
     });
     return () => unsub();
-  }, [setState]);
+  }, [setState, showToast]);
 
   // Dynamic page titles & meta descriptions for SEO
   useEffect(() => {
@@ -397,42 +540,10 @@ function AppShell({
     }
 
     if (refParam) {
-      const seenRefKey = `lp3_ref_claimed_${refParam}`;
-      if (!sessionStorage.getItem(seenRefKey)) {
-        sessionStorage.setItem(seenRefKey, '1');
-        setState((prev) => {
-          const nextPoints = prev.profile.points + 50;
-          return {
-            ...prev,
-            profile: {
-              ...prev.profile,
-              points: nextPoints,
-              rank: getUserRank(nextPoints),
-            },
-            notifications: [
-              {
-                id: `notif-ref-${Date.now()}`,
-                type: 'badge',
-                title: 'Referral Bonus Applied! (+50 pts)',
-                body: `Welcome via invite code ${refParam}. You received +50 Launch Points.`,
-                timestampISO: new Date().toISOString(),
-                read: false,
-              },
-              ...prev.notifications,
-            ],
-          };
-        });
-      }
+      pendingRefCodeRef.current = refParam;
     }
     // Run once on mount for URL deep-links
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
-
-  const showToast = useCallback((message: string, undoId?: string) => {
-    setToast({ message, undoId });
-    window.setTimeout(() => {
-      setToast((prev) => (prev?.message === message ? null : prev));
-    }, 3600);
   }, []);
 
   // Celebrate every level-up automatically with confetti + levelUp sound (respecting Settings)
@@ -553,29 +664,45 @@ function AppShell({
   }, [onboardingScreen, play, toggleMute, settings.sound.muted, showToast, navigateTo]);
 
   const [firestoreOpportunities, setFirestoreOpportunities] = useState<Opportunity[]>([]);
+  const [loadingOpportunities, setLoadingOpportunities] = useState(true);
 
-  useEffect(() => {
+  const loadApprovedOpportunities = useCallback(() => {
+    setLoadingOpportunities(true);
     void fetchApprovedOpportunities()
       .then((opps) => {
         if (opps) setFirestoreOpportunities(opps);
       })
-      .catch(() => {});
-  }, [firebaseUser]);
+      .catch(() => {
+        showToast('Failed to load opportunities from Firestore.', {
+          retryLabel: 'Retry',
+          onRetry: loadApprovedOpportunities,
+        });
+      })
+      .finally(() => {
+        setLoadingOpportunities(false);
+      });
+  }, [showToast]);
 
-  // Combine Firestore approved + custom opportunities and apply live registration count updates
+  useEffect(() => {
+    loadApprovedOpportunities();
+  }, [firebaseUser, loadApprovedOpportunities]);
+
+  // Explore & Feed strictly use real Firestore approved, non-expired listings only
   const allOpportunities = useMemo(() => {
-    const combined = [...state.customOpportunities, ...firestoreOpportunities];
+    const approvedReal = firestoreOpportunities.filter(
+      (o) => (o.status === undefined || o.status === 'approved') && !isOpportunityExpired(o)
+    );
     const regCounts = new Map<string, number>();
     state.registrations.forEach((r) => {
       if (r.status !== 'cancelled') {
         regCounts.set(r.opportunityId, (regCounts.get(r.opportunityId) || 0) + 1);
       }
     });
-    return combined.map((o) => ({
+    return approvedReal.map((o) => ({
       ...o,
       registeredCount: (o.registeredCount || 0) + (regCounts.get(o.id) || 0),
     }));
-  }, [state.customOpportunities, firestoreOpportunities, state.registrations]);
+  }, [firestoreOpportunities, state.registrations]);
 
   const allMatches = useMemo(() => {
     const dismissed = new Set(state.dismissedIds);
@@ -592,8 +719,21 @@ function AppShell({
 
   const selectedMatch = useMemo(() => {
     if (!selectedOpportunityId) return null;
-    return allMatchesUnfiltered.find((m) => m.opportunity.id === selectedOpportunityId) || null;
-  }, [selectedOpportunityId, allMatchesUnfiltered]);
+    const found = allMatchesUnfiltered.find((m) => m.opportunity.id === selectedOpportunityId);
+    if (found) return found;
+    const fallbackOpp =
+      organiserOpportunities.find((o) => o.id === selectedOpportunityId) ||
+      adminOpportunities.find((o) => o.id === selectedOpportunityId) ||
+      state.customOpportunities.find((o) => o.id === selectedOpportunityId);
+    return fallbackOpp ? scoreOpportunity(fallbackOpp, state.profile) : null;
+  }, [
+    selectedOpportunityId,
+    allMatchesUnfiltered,
+    organiserOpportunities,
+    adminOpportunities,
+    state.customOpportunities,
+    state.profile,
+  ]);
 
   const compareMatches = useMemo(() => {
     return state.compareIds
@@ -610,38 +750,6 @@ function AppShell({
     () => state.inboxThreads.reduce((acc, th) => acc + th.unreadCount, 0),
     [state.inboxThreads]
   );
-
-  const awardPointsAndBadges = (
-    currentProfile: UserProfile,
-    deltaPoints: number,
-    explicitBadge?: string
-  ): { nextProfile: UserProfile; unlockedNew: string | null } => {
-    const nextPoints = currentProfile.points + deltaPoints;
-    const currentSet = new Set(currentProfile.unlockedBadges);
-    let newlyUnlocked: string | null = null;
-
-    if (explicitBadge && !currentSet.has(explicitBadge)) {
-      currentSet.add(explicitBadge);
-      newlyUnlocked = explicitBadge;
-    }
-
-    for (const b of BADGE_DEFINITIONS) {
-      if (nextPoints >= b.pointsRequired && !currentSet.has(b.id)) {
-        currentSet.add(b.id);
-        newlyUnlocked = b.id;
-      }
-    }
-
-    return {
-      nextProfile: {
-        ...currentProfile,
-        points: nextPoints,
-        rank: getUserRank(nextPoints),
-        unlockedBadges: Array.from(currentSet),
-      },
-      unlockedNew: newlyUnlocked,
-    };
-  };
 
   const advanceDailyChallenges = (
     list: DailyChallengeItem[] | undefined,
@@ -664,165 +772,314 @@ function AppShell({
     }));
   };
 
-  const makeTx = (
-    type: 'earn' | 'spend',
-    category: WalletTransaction['category'],
-    title: string,
-    amountPoints: number,
-    meta?: string,
-    status: WalletTransaction['status'] = 'available'
-  ): WalletTransaction => {
-    const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
-    return {
-      id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-      type,
-      status,
+  const makeTx = useCallback(
+    (
+      type: 'earn' | 'spend',
+      category: WalletTransaction['category'],
+      title: string,
+      amountPoints: number,
+      meta?: string,
+      status: WalletTransaction['status'] = 'available'
+    ): WalletTransaction => {
+      const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
+      return {
+        id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        type,
+        status,
+        category,
+        title,
+        amountPoints: type === 'spend' ? -Math.abs(amountPoints) : Math.abs(amountPoints),
+        amountInr: pointsToCurrencyInr(Math.abs(amountPoints), eco.pointsPerTenInr),
+        timestampISO: new Date().toISOString(),
+        meta,
+      };
+    },
+    [state.economyConfig]
+  );
+
+  // Unified point-award gateway: enforces max 50/write, 10s cooldown, 150/day cap & syncs wallets/{uid}
+  const awardLaunchPoints = useCallback(
+    ({
+      requestedPoints,
       category,
       title,
-      amountPoints: type === 'spend' ? -Math.abs(amountPoints) : Math.abs(amountPoints),
-      amountInr: pointsToCurrencyInr(Math.abs(amountPoints), eco.pointsPerTenInr),
-      timestampISO: new Date().toISOString(),
       meta,
-    };
-  };
+      explicitBadge,
+      toastPrefix,
+    }: {
+      requestedPoints: number;
+      category: WalletTransaction['category'];
+      title: string;
+      meta?: string;
+      explicitBadge?: string;
+      toastPrefix?: string;
+    }) => {
+      const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
+      const todayKey = new Date().toISOString().slice(0, 10);
+      const monthKey = todayKey.slice(0, 7);
 
-  const applySustainableActivityAccrual = (
-    prev: AppState,
-    requestedPoints: number,
-    category: WalletTransaction['category'],
-    title: string,
-    meta?: string,
-    explicitBadge?: string
-  ): {
-    nextProfile: UserProfile;
-    grantedPoints: number;
-    tx: WalletTransaction | null;
-    economyConfig: EconomyConfig;
-    unlockedNew: string | null;
-  } => {
-    const eco = prev.economyConfig || DEFAULT_ECONOMY_CONFIG;
-    const todayKey = new Date().toISOString().slice(0, 10);
-    const monthKey = todayKey.slice(0, 7);
+      if (state.profile.accountFrozen) {
+        showToast('Account earning privileges are under review.');
+        return;
+      }
 
-    if (prev.profile.accountFrozen) {
-      return {
-        nextProfile: prev.profile,
-        grantedPoints: 0,
-        tx: null,
-        economyConfig: eco,
-        unlockedNew: null,
-      };
-    }
+      const DAILY_CAP = 150;
+      const MAX_PER_WRITE = 50;
 
-    const dailyUsed =
-      prev.profile.lastAccrualDate === todayKey ? prev.profile.dailyEarnedPts || 0 : 0;
-    const monthlyUsed =
-      prev.profile.lastAccrualMonth === monthKey ? prev.profile.monthlyEarnedPts || 0 : 0;
+      const dailyUsed =
+        state.profile.lastAccrualDate === todayKey ? state.profile.dailyEarnedPts || 0 : 0;
+      const monthlyUsed =
+        state.profile.lastAccrualMonth === monthKey ? state.profile.monthlyEarnedPts || 0 : 0;
 
-    const dailyRemaining = Math.max(0, eco.dailyActivityCapPts - dailyUsed);
-    const monthlyRemaining = Math.max(0, eco.monthlyActivityCapPts - monthlyUsed);
-    const grantedPoints = Math.max(0, Math.min(requestedPoints, dailyRemaining, monthlyRemaining));
+      if (dailyUsed >= DAILY_CAP) {
+        if (explicitBadge) {
+          setState((prev) => ({
+            ...prev,
+            profile: {
+              ...prev.profile,
+              unlockedBadges: Array.from(new Set([...prev.profile.unlockedBadges, explicitBadge])),
+            },
+          }));
+        }
+        showToast('Daily limit reached');
+        return;
+      }
 
-    const { nextProfile: awardedProfile, unlockedNew } = awardPointsAndBadges(
-      {
-        ...prev.profile,
-        dailyEarnedPts: dailyUsed + grantedPoints,
-        monthlyEarnedPts: monthlyUsed + grantedPoints,
-        lastAccrualDate: todayKey,
-        lastAccrualMonth: monthKey,
-      },
-      grantedPoints,
-      explicitBadge
-    );
+      const remainingDaily = Math.max(0, DAILY_CAP - dailyUsed);
+      const monthlyRemaining = Math.max(0, (eco.monthlyActivityCapPts || 3000) - monthlyUsed);
+      const cappedDelta = Math.max(
+        0,
+        Math.min(MAX_PER_WRITE, Math.round(requestedPoints), remainingDaily, monthlyRemaining)
+      );
 
-    const tx =
-      grantedPoints > 0
-        ? {
-            id: `tx-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            type: 'earn' as const,
-            status: 'available' as const,
-            category,
-            title,
-            amountPoints: grantedPoints,
-            amountInr: pointsToCurrencyInr(grantedPoints, eco.pointsPerTenInr),
-            timestampISO: new Date().toISOString(),
-            meta,
+      if (cappedDelta <= 0) {
+        showToast('Daily limit reached');
+        return;
+      }
+
+      const commitLocalAward = (
+        granted: number,
+        serverTotal?: number,
+        serverDaily?: number,
+        serverDate?: string,
+        isCappedAfter?: boolean
+      ) => {
+        const tx =
+          granted > 0 ? makeTx('earn', category, title, granted, meta, 'available') : null;
+        let unlockedNewBadge: string | null = null;
+
+        setState((prev) => {
+          const currentEco = prev.economyConfig || DEFAULT_ECONOMY_CONFIG;
+          const nextPoints =
+            typeof serverTotal === 'number' ? serverTotal : prev.profile.points + granted;
+          const nextDailyPts =
+            typeof serverDaily === 'number'
+              ? serverDaily
+              : (prev.profile.lastAccrualDate === todayKey
+                  ? prev.profile.dailyEarnedPts || 0
+                  : 0) + granted;
+          const nextDailyDate = serverDate || todayKey;
+
+          const badgeSet = new Set(prev.profile.unlockedBadges);
+          if (explicitBadge && !badgeSet.has(explicitBadge)) {
+            badgeSet.add(explicitBadge);
+            unlockedNewBadge = explicitBadge;
           }
-        : null;
+          for (const b of BADGE_DEFINITIONS) {
+            if (nextPoints >= b.pointsRequired && !badgeSet.has(b.id)) {
+              badgeSet.add(b.id);
+              unlockedNewBadge = b.id;
+            }
+          }
 
-    if (tx && firebaseUser?.emailVerified && !prev.demoMode) {
-      void saveWalletTransactionToFirestore(firebaseUser.uid, tx).catch(() => {});
-    }
+          return {
+            ...prev,
+            profile: {
+              ...prev.profile,
+              points: nextPoints,
+              rank: getUserRank(nextPoints),
+              unlockedBadges: Array.from(badgeSet),
+              dailyEarnedPts: nextDailyPts,
+              monthlyEarnedPts:
+                (prev.profile.lastAccrualMonth === monthKey
+                  ? prev.profile.monthlyEarnedPts || 0
+                  : 0) + granted,
+              lastAccrualDate: nextDailyDate,
+              lastAccrualMonth: monthKey,
+            },
+            economyConfig: {
+              ...currentEco,
+              totalPointsIssued: (currentEco.totalPointsIssued || 0) + granted,
+            },
+            walletTransactions: tx
+              ? [tx, ...(prev.walletTransactions || [])]
+              : prev.walletTransactions,
+          };
+        });
 
-    return {
-      nextProfile: awardedProfile,
-      grantedPoints,
-      tx,
-      unlockedNew,
-      economyConfig: {
-        ...eco,
-        totalPointsIssued: (eco.totalPointsIssued || 0) + grantedPoints,
-      },
-    };
-  };
+        if (unlockedNewBadge && confettiEnabled) {
+          confetti({ particleCount: 45, spread: 60, origin: { y: 0.7 } });
+          play('badge');
+        }
+
+        if (tx && firebaseUser && !state.demoMode) {
+          const saveTx = () => {
+            void saveWalletTransactionToFirestore(firebaseUser.uid, tx).catch(() => {
+              showToast('Failed to save wallet transaction.', {
+                retryLabel: 'Retry',
+                onRetry: saveTx,
+              });
+            });
+          };
+          saveTx();
+        }
+
+        if (isCappedAfter || (typeof serverDaily === 'number' && serverDaily >= DAILY_CAP)) {
+          showToast(
+            toastPrefix
+              ? `${toastPrefix} (+${granted} pts · Daily limit reached)`
+              : 'Daily limit reached'
+          );
+        } else if (toastPrefix) {
+          showToast(`${toastPrefix} (+${granted} pts)`);
+        } else {
+          showToast(`+${granted} Launch Points!`);
+        }
+      };
+
+      const nowMs = Date.now();
+      if (nowMs - lastWalletAwardAtRef.current < 10000) {
+        showToast('Please wait 10 seconds between point awards');
+        return;
+      }
+
+      if (firebaseUser && !state.demoMode) {
+        const submitAward = () => {
+          void awardPointsToUserWallet(firebaseUser.uid, cappedDelta)
+            .then((res) => {
+              if (res.success && res.pointsGranted > 0) {
+                lastWalletAwardAtRef.current = Date.now();
+                commitLocalAward(
+                  res.pointsGranted,
+                  res.newTotalPoints,
+                  res.dailyPoints,
+                  res.dailyDate,
+                  res.capped
+                );
+              } else {
+                if (typeof res.newTotalPoints === 'number') {
+                  setState((prev) => ({
+                    ...prev,
+                    profile: {
+                      ...prev.profile,
+                      points: res.newTotalPoints!,
+                      rank: getUserRank(res.newTotalPoints!),
+                      dailyEarnedPts: res.dailyPoints ?? prev.profile.dailyEarnedPts,
+                      lastAccrualDate: res.dailyDate || prev.profile.lastAccrualDate,
+                    },
+                  }));
+                }
+                showToast(res.capped ? 'Daily limit reached' : res.message);
+              }
+            })
+            .catch(() => {
+              showToast('Failed to update wallet points in Firestore.', {
+                retryLabel: 'Retry',
+                onRetry: submitAward,
+              });
+            });
+        };
+        submitAward();
+      } else {
+        lastWalletAwardAtRef.current = nowMs;
+        const nextDaily = dailyUsed + cappedDelta;
+        commitLocalAward(cappedDelta, undefined, nextDaily, todayKey, nextDaily >= DAILY_CAP);
+      }
+    },
+    [
+      confettiEnabled,
+      firebaseUser,
+      makeTx,
+      play,
+      setState,
+      showToast,
+      state.demoMode,
+      state.economyConfig,
+      state.profile.accountFrozen,
+      state.profile.dailyEarnedPts,
+      state.profile.lastAccrualDate,
+      state.profile.lastAccrualMonth,
+      state.profile.monthlyEarnedPts,
+    ]
+  );
+
+  // Process URL ?ref= invite bonus once auth/session is ready via the unified point gateway
+  useEffect(() => {
+    const refCode = pendingRefCodeRef.current;
+    if (!refCode || !authReady) return;
+    if (!firebaseUser && !state.demoMode) return;
+
+    const seenRefKey = `lp3_ref_claimed_${refCode}`;
+    pendingRefCodeRef.current = null;
+    if (sessionStorage.getItem(seenRefKey)) return;
+    sessionStorage.setItem(seenRefKey, '1');
+
+    setState((prev) => ({
+      ...prev,
+      notifications: [
+        {
+          id: `notif-ref-${Date.now()}`,
+          type: 'badge',
+          title: 'Referral Invite Applied!',
+          body: `Welcome via invite code ${refCode}.`,
+          timestampISO: new Date().toISOString(),
+          read: false,
+        },
+        ...prev.notifications,
+      ],
+    }));
+
+    awardLaunchPoints({
+      requestedPoints: 50,
+      category: 'referral',
+      title: `Referral Invite Bonus (${refCode})`,
+      meta: 'Invite code',
+      toastPrefix: 'Referral bonus applied!',
+    });
+  }, [authReady, firebaseUser, state.demoMode, setState, awardLaunchPoints]);
 
   const handleToggleSave = (id: string) => {
-    setState((prev) => {
-      const exists = prev.savedIds.includes(id);
-      const nextSaved = exists ? prev.savedIds.filter((x) => x !== id) : [id, ...prev.savedIds];
-      const eco = prev.economyConfig || DEFAULT_ECONOMY_CONFIG;
+    const exists = state.savedIds.includes(id);
+    const nextSaved = exists
+      ? state.savedIds.filter((x) => x !== id)
+      : [id, ...state.savedIds];
+    const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
 
-      let nextProfile = prev.profile;
-      let nextEco = eco;
-      let nextTxs = prev.walletTransactions || [];
-      let unlockedNew: string | null = null;
-      let grantedPoints = 0;
-
-      if (!exists) {
-        const res = applySustainableActivityAccrual(
-          prev,
-          eco.missionMinPts,
-          'mission',
-          'Saved an opportunity',
-          'Discovery mission',
-          nextSaved.length >= 3 ? 'explorer' : undefined
-        );
-        nextProfile = res.nextProfile;
-        nextEco = res.economyConfig;
-        unlockedNew = res.unlockedNew;
-        grantedPoints = res.grantedPoints;
-        if (res.tx) nextTxs = [res.tx, ...nextTxs];
-      }
-
-      if (unlockedNew && confettiEnabled) {
-        confetti({ particleCount: 45, spread: 60, origin: { y: 0.7 } });
-        play('badge');
-      }
-      const nextChallenges = prev.challenges.map((ch) =>
+    setState((prev) => ({
+      ...prev,
+      savedIds: nextSaved,
+      challenges: prev.challenges.map((ch) =>
         ch.id === 'chal-explorer'
           ? { ...ch, progress: Math.max(ch.progress, nextSaved.length) }
           : ch
-      );
-      const nextDaily = exists
+      ),
+      dailyChallenges: exists
         ? prev.dailyChallenges
-        : advanceDailyChallenges(prev.dailyChallenges, 'save', 1);
+        : advanceDailyChallenges(prev.dailyChallenges, 'save', 1),
+    }));
 
-      showToast(
-        exists
-          ? 'Removed from Saved'
-          : grantedPoints > 0
-          ? `Saved! (+${grantedPoints} pts)`
-          : 'Saved! (Daily activity cap reached)'
-      );
-      return {
-        ...prev,
-        savedIds: nextSaved,
-        profile: nextProfile,
-        economyConfig: nextEco,
-        challenges: nextChallenges,
-        dailyChallenges: nextDaily,
-        walletTransactions: nextTxs,
-      };
+    if (exists) {
+      showToast('Removed from Saved');
+      return;
+    }
+
+    awardLaunchPoints({
+      requestedPoints: eco.missionMinPts,
+      category: 'mission',
+      title: 'Saved an opportunity',
+      meta: 'Discovery mission',
+      explicitBadge: nextSaved.length >= 3 ? 'explorer' : undefined,
+      toastPrefix: 'Saved!',
     });
   };
 
@@ -867,6 +1124,14 @@ function AppShell({
   };
 
   const handleRegister = (record: RegistrationRecord, spentPointsForPriority = 0) => {
+    if (
+      state.registrations.some(
+        (r) => r.opportunityId === record.opportunityId && r.status !== 'cancelled'
+      )
+    ) {
+      return;
+    }
+
     setState((prev) => {
       if (
         prev.registrations.some(
@@ -891,7 +1156,6 @@ function AppShell({
         }
       }
 
-      const { nextProfile } = awardPointsAndBadges(baseProfile, 40, 'action-taker');
       const enrichedRecord: RegistrationRecord = {
         ...record,
         status: 'upcoming',
@@ -914,15 +1178,20 @@ function AppShell({
       return {
         ...prev,
         registrations: [enrichedRecord, ...prev.registrations],
-        profile: nextProfile,
+        profile: baseProfile,
         notifications: [newNotif, ...prev.notifications],
         challenges: nextChallenges,
         dailyChallenges: advanceDailyChallenges(prev.dailyChallenges, 'apply', 1),
-        walletTransactions: [
-          makeTx('earn', 'attendance', `Registered: ${record.opportunityTitle}`, 40, 'Event RSVP'),
-          ...(prev.walletTransactions || []),
-        ],
       };
+    });
+
+    awardLaunchPoints({
+      requestedPoints: 40,
+      category: 'attendance',
+      title: `Registered: ${record.opportunityTitle}`,
+      meta: 'Event RSVP',
+      explicitBadge: 'action-taker',
+      toastPrefix: `Registered: ${record.opportunityTitle}`,
     });
   };
 
@@ -955,40 +1224,32 @@ function AppShell({
     };
 
     const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
-    let earnedPts = 0;
 
-    setState((prev) => {
-      const accrual = applySustainableActivityAccrual(
-        prev,
-        (prev.economyConfig || DEFAULT_ECONOMY_CONFIG).eventAttendancePts,
-        'attendance',
-        `Event Attendance: ${existing.opportunityTitle}`,
-        `Verified cert ${certId}`
-      );
-      earnedPts = accrual.grantedPoints;
-      return {
-        ...prev,
-        profile: accrual.nextProfile,
-        economyConfig: accrual.economyConfig,
-        registrations: prev.registrations.map((r) =>
-          r.id === regId ? completedRecord : r
-        ),
-        walletTransactions: accrual.tx
-          ? [accrual.tx, ...(prev.walletTransactions || [])]
-          : prev.walletTransactions || [],
-        notifications: [
-          {
-            id: `notif-cert-${Date.now()}`,
-            type: 'badge',
-            title: `Verified Certificate Unlocked: ${existing.opportunityTitle}`,
-            body: `Credential ${certId} is now live on your Public Portfolio (+${earnedPts || eco.eventAttendancePts} Launch Points).`,
-            timestampISO: new Date().toISOString(),
-            read: false,
-            opportunityId: existing.opportunityId,
-          },
-          ...prev.notifications,
-        ],
-      };
+    setState((prev) => ({
+      ...prev,
+      registrations: prev.registrations.map((r) =>
+        r.id === regId ? completedRecord : r
+      ),
+      notifications: [
+        {
+          id: `notif-cert-${Date.now()}`,
+          type: 'badge',
+          title: `Verified Certificate Unlocked: ${existing.opportunityTitle}`,
+          body: `Credential ${certId} is now live on your Public Portfolio.`,
+          timestampISO: new Date().toISOString(),
+          read: false,
+          opportunityId: existing.opportunityId,
+        },
+        ...prev.notifications,
+      ],
+    }));
+
+    awardLaunchPoints({
+      requestedPoints: eco.eventAttendancePts,
+      category: 'attendance',
+      title: `Event Attendance: ${existing.opportunityTitle}`,
+      meta: `Verified cert ${certId}`,
+      toastPrefix: `Completed! Certificate ${certId} unlocked`,
     });
 
     play('badge');
@@ -1002,86 +1263,73 @@ function AppShell({
     }
     trackEvent('opportunity_completed', 'economy', { opportunityId: existing.opportunityId });
     setSelectedCertificateReg(completedRecord);
-    showToast(`Completed! Verified certificate ${certId} unlocked`);
   };
 
   const handleClaimDailyCheckIn = () => {
     const todayKey = new Date().toISOString().slice(0, 10);
-    setState((prev) => {
-      if (prev.profile.lastCheckInDate === todayKey) return prev;
-      const eco = prev.economyConfig || DEFAULT_ECONOMY_CONFIG;
-      const nextStreak = prev.profile.streakDays + 1;
-      const claimedMilestones = prev.profile.streakMilestonesClaimed || [];
-      const milestoneRewards: { days: number; bonus: number }[] = [
-        { days: 3, bonus: 15 },
-        { days: 7, bonus: 30 },
-        { days: 30, bonus: 100 },
-      ];
-      let milestoneBonus = 0;
-      const newlyClaimed: number[] = [];
-      for (const m of milestoneRewards) {
-        if (nextStreak >= m.days && !claimedMilestones.includes(m.days)) {
-          milestoneBonus += m.bonus;
-          newlyClaimed.push(m.days);
-        }
+    if (state.profile.lastCheckInDate === todayKey) return;
+
+    const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
+    const nextStreak = state.profile.streakDays + 1;
+    const claimedMilestones = state.profile.streakMilestonesClaimed || [];
+    const milestoneRewards: { days: number; bonus: number }[] = [
+      { days: 3, bonus: 15 },
+      { days: 7, bonus: 30 },
+      { days: 30, bonus: 50 },
+    ];
+    let milestoneBonus = 0;
+    const newlyClaimed: number[] = [];
+    for (const m of milestoneRewards) {
+      if (nextStreak >= m.days && !claimedMilestones.includes(m.days)) {
+        milestoneBonus += m.bonus;
+        newlyClaimed.push(m.days);
       }
+    }
 
-      const rawAward = eco.dailyLoginPts + milestoneBonus;
-      const preState: AppState = {
-        ...prev,
-        profile: {
-          ...prev.profile,
-          lastCheckInDate: todayKey,
-          streakDays: nextStreak,
-          streakMilestonesClaimed: [...claimedMilestones, ...newlyClaimed],
-        },
-      };
+    const rawAward = Math.min(50, eco.dailyLoginPts + milestoneBonus);
 
-      const accrual = applySustainableActivityAccrual(
-        preState,
-        rawAward,
-        'streak',
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        lastCheckInDate: todayKey,
+        streakDays: nextStreak,
+        streakMilestonesClaimed: [...claimedMilestones, ...newlyClaimed],
+      },
+      notifications:
+        milestoneBonus > 0
+          ? [
+              {
+                id: `notif-streak-${Date.now()}`,
+                type: 'badge',
+                title: `${nextStreak}-Day Streak Milestone Bonus!`,
+                body: `Consistency pays off! You unlocked ${newlyClaimed.join(', ')}-day streak bonus points.`,
+                timestampISO: new Date().toISOString(),
+                read: false,
+              },
+              ...prev.notifications,
+            ]
+          : prev.notifications,
+    }));
+
+    play(nextStreak >= 30 ? 'streak30' : nextStreak >= 7 ? 'streak7' : 'streak3');
+    if (confettiEnabled) {
+      confetti({
+        particleCount: milestoneBonus > 0 ? 75 : 40,
+        spread: 65,
+        origin: { y: 0.7 },
+      });
+    }
+
+    awardLaunchPoints({
+      requestedPoints: rawAward,
+      category: 'streak',
+      title:
         milestoneBonus > 0
           ? `${nextStreak}-Day Launch Streak Milestone`
           : `Daily Login Check-In (${nextStreak}d streak)`,
-        'Streak bonus'
-      );
-
-      play(nextStreak >= 30 ? 'streak30' : nextStreak >= 7 ? 'streak7' : 'streak3');
-      if (confettiEnabled) {
-        confetti({
-          particleCount: accrual.unlockedNew || milestoneBonus > 0 ? 75 : 40,
-          spread: 65,
-          origin: { y: 0.7 },
-        });
-      }
-      showToast(
-        accrual.grantedPoints > 0
-          ? `Daily login claimed! +${accrual.grantedPoints} Launch Points (${nextStreak}d streak)`
-          : `Checked in! (${nextStreak}d streak · daily points cap reached)`
-      );
-      return {
-        ...prev,
-        profile: accrual.nextProfile,
-        economyConfig: accrual.economyConfig,
-        walletTransactions: accrual.tx
-          ? [accrual.tx, ...(prev.walletTransactions || [])]
-          : prev.walletTransactions || [],
-        notifications:
-          milestoneBonus > 0
-            ? [
-                {
-                  id: `notif-streak-${Date.now()}`,
-                  type: 'badge',
-                  title: `${nextStreak}-Day Streak Milestone Bonus!`,
-                  body: `Consistency pays off! You unlocked ${newlyClaimed.join(', ')}-day streak bonus points.`,
-                  timestampISO: new Date().toISOString(),
-                  read: false,
-                },
-                ...prev.notifications,
-              ]
-            : prev.notifications,
-      };
+      meta: 'Streak bonus',
+      toastPrefix: `Daily login claimed! (${nextStreak}d streak)`,
     });
   };
 
@@ -1111,31 +1359,32 @@ function AppShell({
   };
 
   const handleClaimDailyChallenge = (dailyId: string) => {
-    setState((prev) => {
-      const target = (prev.dailyChallenges || []).find((d) => d.id === dailyId);
-      if (!target || target.claimed || target.progress < target.target) return prev;
-      const { nextProfile } = awardPointsAndBadges(prev.profile, target.rewardPoints);
-      play('badge');
-      if (confettiEnabled) {
-        confetti({
-          particleCount: 55,
-          spread: 65,
-          origin: { y: 0.65 },
-          colors: ['#F97316', '#FACC15', '#2DD4BF', '#22D3EE'],
-        });
-      }
-      showToast(`Daily challenge completed! +${target.rewardPoints} Launch Points`);
-      return {
-        ...prev,
-        profile: nextProfile,
-        dailyChallenges: (prev.dailyChallenges || []).map((d) =>
-          d.id === dailyId ? { ...d, claimed: true } : d
-        ),
-        walletTransactions: [
-          makeTx('earn', 'mission', `Daily Challenge: ${target.title}`, target.rewardPoints, 'Daily task'),
-          ...(prev.walletTransactions || []),
-        ],
-      };
+    const target = (state.dailyChallenges || []).find((d) => d.id === dailyId);
+    if (!target || target.claimed || target.progress < target.target) return;
+
+    setState((prev) => ({
+      ...prev,
+      dailyChallenges: (prev.dailyChallenges || []).map((d) =>
+        d.id === dailyId ? { ...d, claimed: true } : d
+      ),
+    }));
+
+    play('badge');
+    if (confettiEnabled) {
+      confetti({
+        particleCount: 55,
+        spread: 65,
+        origin: { y: 0.65 },
+        colors: ['#F97316', '#FACC15', '#2DD4BF', '#22D3EE'],
+      });
+    }
+
+    awardLaunchPoints({
+      requestedPoints: target.rewardPoints,
+      category: 'mission',
+      title: `Daily Challenge: ${target.title}`,
+      meta: 'Daily task',
+      toastPrefix: 'Daily challenge completed!',
     });
   };
 
@@ -1180,7 +1429,7 @@ function AppShell({
 
   const handleUpdateApplicantStatus = (applicantId: string, status: 'accepted' | 'rejected') => {
     setState((prev) => {
-      const list = prev.organiserApplicants || INITIAL_ORGANISER_APPLICANTS;
+      const list = prev.organiserApplicants || [];
       return {
         ...prev,
         organiserApplicants: list.map((a) => (a.id === applicantId ? { ...a, status } : a)),
@@ -1191,7 +1440,7 @@ function AppShell({
 
   const handleCheckInApplicant = (ticketCodeOrId: string, opportunityId: string): boolean => {
     const query = ticketCodeOrId.trim().toLowerCase();
-    const list = state.organiserApplicants || INITIAL_ORGANISER_APPLICANTS;
+    const list = state.organiserApplicants || [];
     const matchedApp = list.find(
       (a) =>
         a.id.toLowerCase() === query ||
@@ -1212,8 +1461,7 @@ function AppShell({
     }
 
     setState((prev) => {
-      const currentList = prev.organiserApplicants || INITIAL_ORGANISER_APPLICANTS;
-      const { nextProfile } = awardPointsAndBadges(prev.profile, 35);
+      const currentList = prev.organiserApplicants || [];
       let nextApplicants = currentList;
       let nextRegistrations = prev.registrations;
 
@@ -1247,13 +1495,8 @@ function AppShell({
 
       return {
         ...prev,
-        profile: nextProfile,
         organiserApplicants: nextApplicants,
         registrations: nextRegistrations,
-        walletTransactions: [
-          makeTx('earn', 'attendance', 'QR Check-In Verified', 35, 'Event attendance'),
-          ...(prev.walletTransactions || []),
-        ],
       };
     });
 
@@ -1266,7 +1509,13 @@ function AppShell({
       });
     }
     const attendeeName = matchedApp?.name || matchedReg?.sharedFields.name || 'Attendee';
-    showToast(`${attendeeName} checked in via QR! +35 Launch Points`);
+    awardLaunchPoints({
+      requestedPoints: 35,
+      category: 'attendance',
+      title: 'QR Check-In Verified',
+      meta: 'Event attendance',
+      toastPrefix: `${attendeeName} checked in via QR!`,
+    });
     return true;
   };
 
@@ -1440,39 +1689,25 @@ function AppShell({
     data: Omit<AmbassadorApplication, 'status' | 'submittedAtISO'>
   ) => {
     const submittedAtISO = new Date().toISOString();
-    setState((prev) => {
-      const { nextProfile } = awardPointsAndBadges(prev.profile, 75, 'community-star');
-      return {
-        ...prev,
-        profile: nextProfile,
-        ambassadorApplication: {
-          ...data,
-          status: 'approved',
-          submittedAtISO,
+    setState((prev) => ({
+      ...prev,
+      ambassadorApplication: {
+        ...data,
+        status: 'approved',
+        submittedAtISO,
+      },
+      notifications: [
+        {
+          id: `notif-amb-${Date.now()}`,
+          type: 'badge',
+          title: `Ambassador Activated: ${data.tier}!`,
+          body: `Welcome aboard for ${data.collegeOrOrg} (${data.city}).`,
+          timestampISO: submittedAtISO,
+          read: false,
         },
-        walletTransactions: [
-          makeTx(
-            'earn',
-            'ambassador',
-            `Joined Ambassador Program (${data.tier})`,
-            75,
-            data.collegeOrOrg
-          ),
-          ...(prev.walletTransactions || []),
-        ],
-        notifications: [
-          {
-            id: `notif-amb-${Date.now()}`,
-            type: 'badge',
-            title: `Ambassador Activated: ${data.tier}!`,
-            body: `Welcome aboard for ${data.collegeOrOrg} (${data.city}). +75 Launch Points credited!`,
-            timestampISO: submittedAtISO,
-            read: false,
-          },
-          ...prev.notifications,
-        ],
-      };
-    });
+        ...prev.notifications,
+      ],
+    }));
 
     play('levelUp');
     if (confettiEnabled) {
@@ -1483,32 +1718,46 @@ function AppShell({
         colors: ['#7C3AED', '#22D3EE', '#FACC15', '#2DD4BF'],
       });
     }
-    showToast(`Ambassador track activated (${data.tier})! +75 Launch Points`);
+    awardLaunchPoints({
+      requestedPoints: 50,
+      category: 'ambassador',
+      title: `Joined Ambassador Program (${data.tier})`,
+      meta: data.collegeOrOrg,
+      explicitBadge: 'community-star',
+      toastPrefix: `Ambassador track activated (${data.tier})!`,
+    });
   };
 
   const handleUpdateAdminPlan = (
     planId: OrganiserPlanTier,
     patch: { priceInr: number; features: string[]; subscribers: number }
   ) => {
-    setState((prev) => {
-      const current = prev.adminRevenue || INITIAL_ADMIN_REVENUE;
-      return {
-        ...prev,
-        adminRevenue: {
-          ...current,
-          plans: current.plans.map((pl) =>
-            pl.id === planId
-              ? {
-                  ...pl,
-                  priceInr: patch.priceInr,
-                  features: patch.features,
-                  subscribers: patch.subscribers,
-                }
-              : pl
-          ),
-        },
-      };
-    });
+    const current = state.adminRevenue || EMPTY_ADMIN_REVENUE;
+    const nextPlans = current.plans.map((pl) =>
+      pl.id === planId
+        ? {
+            ...pl,
+            priceInr: patch.priceInr,
+            features: patch.features,
+            subscribers: patch.subscribers,
+          }
+        : pl
+    );
+    setState((prev) => ({
+      ...prev,
+      adminRevenue: {
+        ...(prev.adminRevenue || EMPTY_ADMIN_REVENUE),
+        plans: nextPlans,
+      },
+    }));
+    if (firebaseUser && state.profile.role === 'admin' && !state.demoMode) {
+      void saveAdminPlanConfigToFirestore(nextPlans).catch(() => {
+        showToast('Failed to save plan settings to Firestore.', {
+          retryLabel: 'Retry',
+          onRetry: () => handleUpdateAdminPlan(planId, patch),
+        });
+      });
+    }
   };
 
   const handleUpdateAdminPromotion = (
@@ -1516,7 +1765,7 @@ function AppShell({
     patch: { status?: AdminPromotionItem['status']; priceInr?: number; scheduledDate?: string }
   ) => {
     setState((prev) => {
-      const current = prev.adminRevenue || INITIAL_ADMIN_REVENUE;
+      const current = prev.adminRevenue || EMPTY_ADMIN_REVENUE;
       return {
         ...prev,
         adminRevenue: {
@@ -1527,11 +1776,19 @@ function AppShell({
         },
       };
     });
+    if (firebaseUser && state.profile.role === 'admin' && !state.demoMode) {
+      void moderateAdminPromotionInFirestore(promoId, patch).catch(() => {
+        showToast('Failed to update promotion in Firestore.', {
+          retryLabel: 'Retry',
+          onRetry: () => handleUpdateAdminPromotion(promoId, patch),
+        });
+      });
+    }
   };
 
   const handleModeratePayout = (payoutId: string, status: 'approved' | 'rejected') => {
     setState((prev) => {
-      const current = prev.adminRevenue || INITIAL_ADMIN_REVENUE;
+      const current = prev.adminRevenue || EMPTY_ADMIN_REVENUE;
       return {
         ...prev,
         adminRevenue: {
@@ -1542,27 +1799,22 @@ function AppShell({
         },
       };
     });
+    if (firebaseUser && state.profile.role === 'admin' && !state.demoMode) {
+      void updateWithdrawalStatusInFirestore(payoutId, status).catch(() => {
+        showToast('Failed to update payout status in Firestore.');
+      });
+    }
   };
 
   const handleShareSuccess = (oppId: string) => {
     if (sharedOppIds.includes(oppId)) return;
     setSharedOppIds((prev) => [...prev, oppId]);
-    setState((prev) => {
-      const accrual = applySustainableActivityAccrual(
-        prev,
-        10,
-        'mission',
-        'Shared Launchpad opportunity',
-        'Community share'
-      );
-      return {
-        ...prev,
-        profile: accrual.nextProfile,
-        economyConfig: accrual.economyConfig,
-        walletTransactions: accrual.tx
-          ? [accrual.tx, ...(prev.walletTransactions || [])]
-          : prev.walletTransactions || [],
-      };
+    awardLaunchPoints({
+      requestedPoints: 10,
+      category: 'mission',
+      title: 'Shared Launchpad opportunity',
+      meta: 'Community share',
+      toastPrefix: 'Opportunity shared!',
     });
   };
 
@@ -1572,25 +1824,14 @@ function AppShell({
       return;
     }
     setReferralAwarded(true);
-    setState((prev) => {
-      const accrual = applySustainableActivityAccrual(
-        prev,
-        10,
-        'referral',
-        'Shared Launchpad invite link',
-        'Invite action',
-        'community-star'
-      );
-      return {
-        ...prev,
-        profile: accrual.nextProfile,
-        economyConfig: accrual.economyConfig,
-        walletTransactions: accrual.tx
-          ? [accrual.tx, ...(prev.walletTransactions || [])]
-          : prev.walletTransactions || [],
-      };
+    awardLaunchPoints({
+      requestedPoints: 10,
+      category: 'referral',
+      title: 'Shared Launchpad invite link',
+      meta: 'Invite action',
+      explicitBadge: 'community-star',
+      toastPrefix: 'Invite link copied!',
     });
-    showToast('Invite link copied! (+100 pts unlocks after your friend finishes 1st opportunity)');
   };
 
   const handleFriendJoinedReferral = (customFriend?: string) => {
@@ -1631,8 +1872,7 @@ function AppShell({
         'pending'
       );
 
-      // Anti-abuse monitor: flag if >3 rapid joins simulated from same deviceId
-      const existingFlags = prev.flaggedActivities || INITIAL_FLAGGED_ACTIVITY;
+      const existingFlags = prev.flaggedActivities || [];
       const shouldWarnDevice = prevCount >= 3;
       const nextFlags = shouldWarnDevice
         ? [
@@ -1683,46 +1923,20 @@ function AppShell({
     if (!targetRef || targetRef.status === 'completed') return;
 
     const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
-    const rewardPts = targetRef.bonusPoints || eco.referralBonusPts || 100;
+    const rewardPts = Math.min(50, targetRef.bonusPoints || eco.referralBonusPts || 50);
 
-    setState((prev) => {
-      const { nextProfile } = awardPointsAndBadges(
-        {
-          ...prev.profile,
-          pendingPoints: Math.max(0, (prev.profile.pendingPoints || 0) - rewardPts),
-          referralHistory: (prev.profile.referralHistory || []).map((r) =>
-            r.id === referralId
-              ? { ...r, status: 'completed', completedFirstOpportunity: true }
-              : r
-          ),
-        },
-        rewardPts,
-        'community-star'
-      );
-
-      const releasedTx = makeTx(
-        'earn',
-        'referral',
-        `Referral Unlocked: ${targetRef.friendName} completed 1st opportunity`,
-        rewardPts,
-        'Verified 1st completion',
-        'available'
-      );
-
-      if (firebaseUser?.emailVerified && !prev.demoMode) {
-        void saveWalletTransactionToFirestore(firebaseUser.uid, releasedTx).catch(() => {});
-      }
-
-      return {
-        ...prev,
-        profile: nextProfile,
-        economyConfig: {
-          ...(prev.economyConfig || DEFAULT_ECONOMY_CONFIG),
-          totalPointsIssued: ((prev.economyConfig || DEFAULT_ECONOMY_CONFIG).totalPointsIssued || 0) + rewardPts,
-        },
-        walletTransactions: [releasedTx, ...(prev.walletTransactions || [])],
-      };
-    });
+    setState((prev) => ({
+      ...prev,
+      profile: {
+        ...prev.profile,
+        pendingPoints: Math.max(0, (prev.profile.pendingPoints || 0) - (targetRef.bonusPoints || rewardPts)),
+        referralHistory: (prev.profile.referralHistory || []).map((r) =>
+          r.id === referralId
+            ? { ...r, status: 'completed', completedFirstOpportunity: true }
+            : r
+        ),
+      },
+    }));
 
     play('levelUp');
     if (confettiEnabled) {
@@ -1733,118 +1947,56 @@ function AppShell({
         colors: ['#2DD4BF', '#22D3EE', '#FACC15'],
       });
     }
-    showToast(`Verified! +${rewardPts} pts moved from Pending to Available.`);
+    awardLaunchPoints({
+      requestedPoints: rewardPts,
+      category: 'referral',
+      title: `Referral Unlocked: ${targetRef.friendName} completed 1st opportunity`,
+      meta: 'Verified 1st completion',
+      explicitBadge: 'community-star',
+      toastPrefix: `Verified! ${targetRef.friendName} unlocked`,
+    });
   };
 
-  const handleRequestWithdrawal = ({
-    points,
-    method,
-    destination,
-  }: {
+  const handleRequestWithdrawal = (_req: {
     points: number;
     method: 'UPI' | 'Bank Transfer';
     destination: string;
   }) => {
-    const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
-    const minPts = eco.minWithdrawalPts || 5000;
-    if (state.profile.accountFrozen) {
-      play('error');
-      showToast('Account earning & withdrawal privileges are under review.');
-      return;
-    }
-    if (points < minPts || state.profile.points < points) {
-      play('warning');
-      showToast(`Minimum ${minPts.toLocaleString()} available pts required.`);
-      return;
-    }
-
-    const amountInr = pointsToCurrencyInr(points, eco.pointsPerTenInr);
-    const req: WithdrawalRequest = {
-      id: `wd-${Date.now()}`,
-      userId: firebaseUser?.uid || 'demo-user',
-      userName: state.profile.name,
-      points,
-      amountInr,
-      method,
-      destination,
-      status: 'pending',
-      requestedAtISO: new Date().toISOString(),
-      reviewEtaLabel: eco.withdrawalSlaLabel || '3–5 business days',
-    };
-
-    const wdTx = makeTx(
-      'spend',
-      'withdrawal',
-      `Withdrawal Request (${method}: ${destination})`,
-      points,
-      `SLA: ${req.reviewEtaLabel}`,
-      'withdrawn'
-    );
-
-    if (firebaseUser?.emailVerified && !state.demoMode) {
-      void submitWithdrawalToFirestore(firebaseUser.uid, req).catch(() => {});
-      void saveWalletTransactionToFirestore(firebaseUser.uid, wdTx).catch(() => {});
-    }
-
-    setState((prev) => ({
-      ...prev,
-      profile: {
-        ...prev.profile,
-        points: Math.max(0, prev.profile.points - points),
-        withdrawnPoints: (prev.profile.withdrawnPoints || 0) + points,
-      },
-      withdrawalRequests: [req, ...(prev.withdrawalRequests || INITIAL_WITHDRAWAL_REQUESTS)],
-      walletTransactions: [wdTx, ...(prev.walletTransactions || [])],
-    }));
-
-    trackEvent('withdrawal_requested', 'economy', { points, amountInr, method });
-    play('success');
-    showToast(`Withdrawal submitted for ₹${amountInr}! Review takes ${req.reviewEtaLabel}.`);
+    play('warning');
+    showToast('Cash withdrawals are currently disabled.');
   };
 
   const handleUpdateProfileWithBonus = (next: UserProfile) => {
-    setState((prev) => {
-      const eco = prev.economyConfig || DEFAULT_ECONOMY_CONFIG;
-      const profileCompleteNow =
-        next.bio.trim().length > 12 &&
-        next.skills.length >= 3 &&
-        Boolean(next.city) &&
-        Boolean(next.college && next.college.trim().length > 2);
+    const eco = state.economyConfig || DEFAULT_ECONOMY_CONFIG;
+    const profileCompleteNow =
+      next.bio.trim().length > 12 &&
+      next.skills.length >= 3 &&
+      Boolean(next.city) &&
+      Boolean(next.college && next.college.trim().length > 2);
 
-      if (profileCompleteNow && !next.profileBonusClaimed && !prev.profile.accountFrozen) {
-        const bonusPts = eco.profileCompletedPts || 100;
-        const { nextProfile } = awardPointsAndBadges(
-          { ...next, profileBonusClaimed: true },
-          bonusPts,
-          'community-star'
-        );
-        const bonusTx = makeTx(
-          'earn',
-          'profile',
-          'Completed Profile Verification Bonus (One-Time)',
-          bonusPts,
-          'Profile bonus'
-        );
-        if (firebaseUser?.emailVerified && !prev.demoMode) {
-          void saveWalletTransactionToFirestore(firebaseUser.uid, bonusTx).catch(() => {});
-        }
-        play('levelUp');
-        if (confettiEnabled) {
-          confetti({ particleCount: 60, spread: 68, origin: { y: 0.65 } });
-        }
-        showToast(`Profile 100% complete! +${bonusPts} Launch Points bonus unlocked.`);
-        return {
-          ...prev,
-          profile: nextProfile,
-          economyConfig: {
-            ...eco,
-            totalPointsIssued: (eco.totalPointsIssued || 0) + bonusPts,
-          },
-          walletTransactions: [bonusTx, ...(prev.walletTransactions || [])],
-        };
+    const shouldAwardBonus =
+      profileCompleteNow && !next.profileBonusClaimed && !state.profile.accountFrozen;
+
+    setState((prev) => ({
+      ...prev,
+      profile: shouldAwardBonus ? { ...next, profileBonusClaimed: true } : next,
+    }));
+
+    if (shouldAwardBonus) {
+      const bonusPts = Math.min(50, eco.profileCompletedPts || 50);
+      play('levelUp');
+      if (confettiEnabled) {
+        confetti({ particleCount: 60, spread: 68, origin: { y: 0.65 } });
       }
-      return { ...prev, profile: next };
-    });
+      awardLaunchPoints({
+        requestedPoints: bonusPts,
+        category: 'profile',
+        title: 'Completed Profile Verification Bonus (One-Time)',
+        meta: 'Profile bonus',
+        explicitBadge: 'community-star',
+        toastPrefix: 'Profile 100% complete!',
+      });
+    }
   };
 
   const handleBookMentorSession = (opp: Opportunity, slotLabel: string) => {
@@ -1859,12 +2011,20 @@ function AppShell({
       status: 'confirmed',
       bookedAtISO: new Date().toISOString(),
     };
-    if (firebaseUser?.emailVerified && !state.demoMode) {
-      void saveMentorBookingToFirestore(firebaseUser.uid, booking).catch(() => {});
+    if (firebaseUser && !state.demoMode) {
+      const saveBooking = () => {
+        void saveMentorBookingToFirestore(firebaseUser.uid, booking).catch(() => {
+          showToast('Failed to save mentor booking to Firestore.', {
+            retryLabel: 'Retry',
+            onRetry: saveBooking,
+          });
+        });
+      };
+      saveBooking();
     }
     setState((prev) => ({
       ...prev,
-      mentorBookings: [booking, ...(prev.mentorBookings || INITIAL_MENTOR_BOOKINGS)],
+      mentorBookings: [booking, ...(prev.mentorBookings || [])],
     }));
     trackEvent('mentor_session_booked', 'booking', { opportunityId: opp.id, amountInr });
     play('levelUp');
@@ -1875,18 +2035,28 @@ function AppShell({
   };
 
   const handleRescheduleMentorBooking = (bookingId: string, newSlotLabel: string) => {
+    let updatedBooking: MentorBooking | undefined;
     setState((prev) => {
-      const nextList = (prev.mentorBookings || INITIAL_MENTOR_BOOKINGS).map((b) =>
+      const nextList = (prev.mentorBookings || []).map((b) =>
         b.id === bookingId
           ? { ...b, slotLabel: newSlotLabel, status: 'rescheduled' as const }
           : b
       );
-      const updated = nextList.find((b) => b.id === bookingId);
-      if (updated && firebaseUser?.emailVerified && !prev.demoMode) {
-        void saveMentorBookingToFirestore(firebaseUser.uid, updated).catch(() => {});
-      }
+      updatedBooking = nextList.find((b) => b.id === bookingId);
       return { ...prev, mentorBookings: nextList };
     });
+    if (updatedBooking && firebaseUser && !state.demoMode) {
+      const bookingToSave = updatedBooking;
+      const saveReschedule = () => {
+        void saveMentorBookingToFirestore(firebaseUser.uid, bookingToSave).catch(() => {
+          showToast('Failed to update booking in Firestore.', {
+            retryLabel: 'Retry',
+            onRetry: saveReschedule,
+          });
+        });
+      };
+      saveReschedule();
+    }
     trackEvent('mentor_session_rescheduled', 'booking', { bookingId });
     play('success');
     showToast(`Session rescheduled to ${newSlotLabel}`);
@@ -1894,14 +2064,22 @@ function AppShell({
 
   const handleUpdateEconomyConfig = (config: EconomyConfig) => {
     setState((prev) => ({ ...prev, economyConfig: config }));
-    if (firebaseUser?.emailVerified && !state.demoMode) {
-      void saveEconomyConfigToFirestore(config).catch(() => {});
+    if (firebaseUser && !state.demoMode) {
+      const saveCfg = () => {
+        void saveEconomyConfigToFirestore(config).catch(() => {
+          showToast('Failed to save economy settings to Firestore.', {
+            retryLabel: 'Retry',
+            onRetry: saveCfg,
+          });
+        });
+      };
+      saveCfg();
     }
   };
 
   const handleModerateWithdrawal = (withdrawalId: string, status: 'approved' | 'rejected') => {
     setState((prev) => {
-      const list = prev.withdrawalRequests || INITIAL_WITHDRAWAL_REQUESTS;
+      const list = prev.withdrawalRequests || [];
       const target = list.find((w) => w.id === withdrawalId);
       let nextProfile = prev.profile;
       if (
@@ -1924,12 +2102,17 @@ function AppShell({
         ),
       };
     });
+    if (firebaseUser && state.profile.role === 'admin' && !state.demoMode) {
+      void updateWithdrawalStatusInFirestore(withdrawalId, status).catch(() => {
+        showToast('Failed to update withdrawal status in Firestore.');
+      });
+    }
     showToast(`Withdrawal ${withdrawalId} marked ${status}`);
   };
 
   const handleModerateFlagged = (flagId: string, status: 'cleared' | 'frozen') => {
     setState((prev) => {
-      const list = prev.flaggedActivities || INITIAL_FLAGGED_ACTIVITY;
+      const list = prev.flaggedActivities || [];
       const target = list.find((f) => f.id === flagId);
       const matchesCurrentDevice =
         target &&
@@ -1943,6 +2126,11 @@ function AppShell({
         flaggedActivities: list.map((f) => (f.id === flagId ? { ...f, status } : f)),
       };
     });
+    if (firebaseUser && state.profile.role === 'admin' && !state.demoMode) {
+      void updateFlagStatusInFirestore(flagId, status).catch(() => {
+        showToast('Failed to update security flag in Firestore.');
+      });
+    }
     showToast(
       status === 'frozen'
         ? 'Account flagged & earning privileges frozen'
@@ -1955,15 +2143,26 @@ function AppShell({
       ...prev,
       abuseReports: [report, ...(prev.abuseReports || [])],
     }));
-    if (firebaseUser?.emailVerified && !state.demoMode) {
-      void submitAbuseReportToFirestore(firebaseUser.uid, report).catch(() => {});
+    if (firebaseUser && !state.demoMode) {
+      const saveRep = () => {
+        void submitAbuseReportToFirestore(firebaseUser.uid, report).catch(() => {
+          showToast('Failed to submit abuse report to Firestore.', {
+            retryLabel: 'Retry',
+            onRetry: saveRep,
+          });
+        });
+      };
+      saveRep();
     }
   };
 
   const handleReportListing = (id: string, reason: string) => {
-    const opp = allOpportunities.find((o) => o.id === id);
+    const opp =
+      allOpportunities.find((o) => o.id === id) ||
+      organiserOpportunities.find((o) => o.id === id);
     const rep: AbuseReport = {
       id: `rep-${Date.now()}`,
+      opportunityId: id,
       targetRef: opp ? `${opp.title} (${id})` : id,
       category: 'Listing Report',
       details: reason,
@@ -1986,27 +2185,276 @@ function AppShell({
   };
 
   const handleCreateOpportunity = (opp: Opportunity, invoice?: OrganiserInvoice) => {
-    setState((prev) => ({
-      ...prev,
-      customOpportunities: [opp, ...prev.customOpportunities],
-      organiserInvoices: invoice
-        ? [invoice, ...(prev.organiserInvoices || INITIAL_ORGANISER_INVOICES)]
-        : prev.organiserInvoices || INITIAL_ORGANISER_INVOICES,
-    }));
-    if (invoice && firebaseUser?.emailVerified && !state.demoMode) {
-      void saveOrganiserInvoiceToFirestore(firebaseUser.uid, invoice).catch(() => {});
+    if (!firebaseUser || state.demoMode) {
+      showToast('Sign in to publish listings to Firestore for moderation.');
+      setEnteredSession(false);
+      return;
     }
-    if (invoice) {
-      trackEvent('escrow_listing_created', 'escrow', {
-        budgetInr: invoice.budgetInr,
-        commissionInr: invoice.commissionInr,
+    const payload: OpportunityWritePayload = {
+      id: opp.id,
+      title: opp.title,
+      summary: opp.summary,
+      description: opp.description,
+      category: opp.category,
+      eventType: opp.eventType,
+      mode: opp.mode,
+      city: opp.city,
+      state: opp.state,
+      district: opp.district,
+      venue: opp.venue,
+      lat: opp.lat,
+      lng: opp.lng,
+      dateISO: opp.dateISO,
+      deadlineISO: opp.deadlineISO,
+      applyLink: opp.applyLink || opp.sourceUrl || '',
+      sourceUrl: opp.sourceUrl || opp.applyLink || '',
+      contactEmail: opp.contactEmail,
+      organiserName: opp.organiser.name,
+      isFree: opp.isFree,
+      priceLabel: opp.priceLabel,
+      isPaidOpportunity: opp.isPaidOpportunity,
+      paidCategory: opp.paidCategory,
+      paidAmountInr: opp.paidAmountInr,
+      escrowBudgetInr: opp.escrowBudgetInr,
+      commissionPct: opp.commissionPct,
+      paymentStatus: opp.paymentStatus,
+      requiredSkills: opp.requiredSkills,
+      totalSpots: opp.totalSpots,
+    };
+
+    const submitListing = () => {
+      void createOpportunityInFirestore(firebaseUser.uid, payload, { isAdminDirect: false })
+        .then((createdOpp) => {
+          setOrganiserOpportunities((prev) => [createdOpp, ...prev]);
+          setState((prev) => ({
+            ...prev,
+            customOpportunities: [createdOpp, ...prev.customOpportunities],
+            organiserInvoices: invoice
+              ? [invoice, ...(prev.organiserInvoices || [])]
+              : prev.organiserInvoices || [],
+          }));
+          if (invoice) {
+            void saveOrganiserInvoiceToFirestore(firebaseUser.uid, invoice).catch(() => {
+              showToast('Listing submitted, but failed to save invoice to Firestore.');
+            });
+            trackEvent('escrow_listing_created', 'escrow', {
+              budgetInr: invoice.budgetInr,
+              commissionInr: invoice.commissionInr,
+            });
+          }
+          showToast(
+            invoice
+              ? `Listing submitted for Admin approval with ₹${invoice.budgetInr.toLocaleString()} escrow!`
+              : 'Listing submitted! Status: Pending approval.'
+          );
+        })
+        .catch(() => {
+          showToast('Failed to submit listing to Firestore.', {
+            retryLabel: 'Retry',
+            onRetry: submitListing,
+          });
+        });
+    };
+    submitListing();
+  };
+
+  const handleCreateAdminListing = async (payload: OpportunityWritePayload) => {
+    if (!firebaseUser || state.profile.role !== 'admin') return;
+    try {
+      const created = await createOpportunityInFirestore(firebaseUser.uid, payload, {
+        isAdminDirect: true,
+      });
+      setAdminOpportunities((prev) => [created, ...prev]);
+      setFirestoreOpportunities((prev) => [created, ...prev]);
+      void fetchRealAdminStats().then(setRealAdminStats).catch(() => undefined);
+      showToast(`Published "${created.title}" with Verified source badge.`);
+    } catch {
+      showToast('Failed to create listing in Firestore.', {
+        retryLabel: 'Retry',
+        onRetry: () => {
+          void handleCreateAdminListing(payload);
+        },
       });
     }
-    showToast(
-      invoice
-        ? `Listing live with ₹${invoice.budgetInr.toLocaleString()} escrow funded!`
-        : 'Listing submitted! Status: Verification Pending.'
-    );
+  };
+
+  const handleUpdateOpportunityStatus = (
+    id: string,
+    status: 'approved' | 'rejected',
+    reason?: string
+  ) => {
+    if (!firebaseUser || state.profile.role !== 'admin') return;
+    const targetOpp =
+      adminOpportunities.find((o) => o.id === id) ||
+      organiserOpportunities.find((o) => o.id === id) ||
+      firestoreOpportunities.find((o) => o.id === id);
+
+    void moderateOpportunityInFirestore(id, {
+      status,
+      rejectionReason: status === 'rejected' ? reason || 'Did not meet listing verification guidelines' : '',
+      verifiedSource: status === 'approved',
+    })
+      .then(() => {
+        setAdminOpportunities((prev) =>
+          prev.map((o) =>
+            o.id === id
+              ? {
+                  ...o,
+                  status,
+                  rejectionReason: status === 'rejected' ? reason : undefined,
+                  verifiedSource: status === 'approved',
+                }
+              : o
+          )
+        );
+        setOrganiserOpportunities((prev) =>
+          prev.map((o) =>
+            o.id === id
+              ? {
+                  ...o,
+                  status,
+                  rejectionReason: status === 'rejected' ? reason : undefined,
+                  verifiedSource: status === 'approved',
+                }
+              : o
+          )
+        );
+        loadApprovedOpportunities();
+        void fetchRealAdminStats().then(setRealAdminStats).catch(() => undefined);
+
+        if (targetOpp?.createdBy) {
+          void createUserNotificationInFirestore(targetOpp.createdBy, {
+            type: status === 'approved' ? 'badge' : 'reminder',
+            title:
+              status === 'approved'
+                ? `Listing Approved: ${targetOpp.title}`
+                : `Listing Rejected: ${targetOpp.title}`,
+            body:
+              status === 'approved'
+                ? 'Your opportunity passed verification and is now live on Launchpad Explore.'
+                : `Reason: ${reason || 'Please review your links/details and resubmit.'}`,
+            opportunityId: id,
+          }).catch(() => undefined);
+        }
+
+        showToast(
+          status === 'approved'
+            ? `Approved "${targetOpp?.title || id}" — now live in Explore.`
+            : `Rejected "${targetOpp?.title || id}".`
+        );
+      })
+      .catch(() => {
+        showToast('Failed to update listing status in Firestore.', {
+          retryLabel: 'Retry',
+          onRetry: () => handleUpdateOpportunityStatus(id, status, reason),
+        });
+      });
+  };
+
+  const handleEditOpportunity = async (id: string, patch: Record<string, unknown>) => {
+    try {
+      await moderateOpportunityInFirestore(id, patch);
+      setAdminOpportunities((prev) =>
+        prev.map((o) => (o.id === id ? { ...o, ...(patch as Partial<Opportunity>) } : o))
+      );
+      loadApprovedOpportunities();
+      showToast('Listing updated in Firestore.');
+    } catch {
+      showToast('Failed to save listing edits.');
+    }
+  };
+
+  const handleDeleteOpportunity = async (id: string) => {
+    try {
+      await deleteOpportunityInFirestore(id);
+      setAdminOpportunities((prev) => prev.filter((o) => o.id !== id));
+      setFirestoreOpportunities((prev) => prev.filter((o) => o.id !== id));
+      setOrganiserOpportunities((prev) => prev.filter((o) => o.id !== id));
+      void fetchRealAdminStats().then(setRealAdminStats).catch(() => undefined);
+      showToast('Listing deleted from Firestore.');
+    } catch {
+      showToast('Failed to delete listing.');
+    }
+  };
+
+  const handleRequestMissingCity = async (payload: {
+    name: string;
+    state: string;
+    district: string;
+  }): Promise<boolean> => {
+    if (!firebaseUser || state.demoMode) {
+      showToast('Please sign in to request a missing city.');
+      setEnteredSession(false);
+      return false;
+    }
+    try {
+      const req = await submitCityRequestToFirestore(
+        firebaseUser.uid,
+        state.profile.name,
+        payload
+      );
+      setCityRequests((prev) => [req, ...prev]);
+      showToast(`Requested "${payload.name}, ${payload.state}". Admin will review shortly.`);
+      return true;
+    } catch {
+      showToast('Could not submit city request. Please try again.');
+      return false;
+    }
+  };
+
+  const handleModerateCityRequest = async (
+    req: CityRequest,
+    decision: 'approved' | 'rejected'
+  ) => {
+    try {
+      const addedCity = await moderateCityRequestInFirestore(req, decision);
+      setCityRequests((prev) =>
+        prev.map((r) => (r.id === req.id ? { ...r, status: decision } : r))
+      );
+      if (addedCity) {
+        setCustomCities((prev) => [addedCity, ...prev.filter((c) => c.id !== addedCity.id)]);
+      }
+      void fetchRealAdminStats().then(setRealAdminStats).catch(() => undefined);
+      showToast(
+        decision === 'approved'
+          ? `Approved & added "${req.name}, ${req.state}" to cities directory.`
+          : `Rejected city request "${req.name}".`
+      );
+    } catch {
+      showToast('Failed to moderate city request in Firestore.');
+    }
+  };
+
+  const handleOpenCityPage = (cityName: string, stateName?: string) => {
+    setSelectedCityHub({ cityName, stateName });
+    navigateTo('city');
+  };
+
+  const handleToggleCityAlert = async (cityName: string, stateName?: string) => {
+    if (!firebaseUser || state.demoMode) {
+      showToast('Sign in to subscribe to city opportunity alerts.');
+      setEnteredSession(false);
+      return;
+    }
+    try {
+      const res = await toggleCityAlertInFirestore(
+        firebaseUser.uid,
+        firebaseUser.email || state.profile.email || 'member@launchpad.app',
+        cityName,
+        stateName
+      );
+      if (res.subscribed && res.alert) {
+        setCityAlerts((prev) => [res.alert!, ...prev]);
+        showToast(`Alerts enabled for ${cityName}!`);
+      } else {
+        setCityAlerts((prev) =>
+          prev.filter((a) => a.city.toLowerCase() !== cityName.toLowerCase())
+        );
+        showToast(`Alerts disabled for ${cityName}.`);
+      }
+    } catch {
+      showToast('Failed to update city alert preference.');
+    }
   };
 
   const handleVerifyCustomOrganiser = (oppId: string) => {
@@ -2174,25 +2622,25 @@ function AppShell({
   };
 
   const handleClaimChallenge = (challengeId: string) => {
-    setState((prev) => {
-      const target = prev.challenges.find((c) => c.id === challengeId);
-      if (!target || target.claimed || target.progress < target.target) return prev;
-      const { nextProfile } = awardPointsAndBadges(prev.profile, target.rewardPoints);
-      if (confettiEnabled) {
-        confetti({ particleCount: 50, spread: 60, origin: { y: 0.65 } });
-      }
-      showToast(`Quest claimed! +${target.rewardPoints} Launch Points`);
-      return {
-        ...prev,
-        profile: nextProfile,
-        challenges: prev.challenges.map((c) =>
-          c.id === challengeId ? { ...c, claimed: true } : c
-        ),
-        walletTransactions: [
-          makeTx('earn', 'mission', `Quest Completed: ${target.title}`, target.rewardPoints, 'Mission quest'),
-          ...(prev.walletTransactions || []),
-        ],
-      };
+    const target = state.challenges.find((c) => c.id === challengeId);
+    if (!target || target.claimed || target.progress < target.target) return;
+
+    setState((prev) => ({
+      ...prev,
+      challenges: prev.challenges.map((c) =>
+        c.id === challengeId ? { ...c, claimed: true } : c
+      ),
+    }));
+
+    if (confettiEnabled) {
+      confetti({ particleCount: 50, spread: 60, origin: { y: 0.65 } });
+    }
+    awardLaunchPoints({
+      requestedPoints: target.rewardPoints,
+      category: 'mission',
+      title: `Quest Completed: ${target.title}`,
+      meta: 'Mission quest',
+      toastPrefix: 'Quest claimed!',
     });
   };
 
@@ -2272,19 +2720,20 @@ function AppShell({
             showToast(`Entered Demo Mode (${role === 'organiser' ? 'Organiser' : 'Builder'})`);
           }}
           onAuthComplete={(role, displayName) => {
+            const safeRole: UserRole = role === 'organiser' ? 'organiser' : 'user';
             setState((prev) => ({
               ...prev,
               demoMode: false,
               profile: {
                 ...prev.profile,
-                role,
+                role: prev.profile.role === 'admin' ? 'admin' : safeRole,
                 name: displayName || prev.profile.name,
                 onboardingComplete: true,
               },
             }));
             setEnteredSession(true);
             setOnboardingScreen('app');
-            setActivePage(role === 'organiser' ? 'organiser' : 'home');
+            setActivePage(safeRole === 'organiser' ? 'organiser' : 'home');
           }}
           onOpenLegal={() => openLegalSection('privacy')}
         />
@@ -2315,6 +2764,10 @@ function AppShell({
         <OnboardingFlow
           initialProfile={state.profile}
           language={state.language}
+          customCities={customCities}
+          isAuthenticated={Boolean(firebaseUser && !state.demoMode)}
+          onRequireAuth={() => setEnteredSession(false)}
+          onRequestMissingCity={handleRequestMissingCity}
           onComplete={handleCompleteOnboarding}
           onBackToWelcome={() => setOnboardingScreen('welcome')}
         />
@@ -2331,6 +2784,7 @@ function AppShell({
       items: [
         { id: 'home', label: t(state.language, 'navHome'), icon: <Home className="w-4 h-4" /> },
         { id: 'explore', label: t(state.language, 'navExplore'), icon: <Compass className="w-4 h-4" /> },
+        { id: 'city', label: 'City Hub', icon: <MapPin className="w-4 h-4" /> },
         { id: 'calendar', label: t(state.language, 'navCalendar'), icon: <Calendar className="w-4 h-4" /> },
         { id: 'compare', label: t(state.language, 'navCompare'), icon: <GitCompare className="w-4 h-4" />, badge: state.compareIds.length || undefined },
         { id: 'resources', label: t(state.language, 'navResources'), icon: <BookOpen className="w-4 h-4" /> },
@@ -2782,6 +3236,8 @@ function AppShell({
                     onCopyReferralLink={handleReferralCopied}
                     onSimulateFriendJoin={() => handleFriendJoinedReferral()}
                     onOpenPortfolio={() => navigateTo('portfolio')}
+                    onOpenCityPage={handleOpenCityPage}
+                    onReportListing={(opp) => handleOpenOpportunity(opp.id)}
                     onToast={(msg) => showToast(msg)}
                   />
                 )}
@@ -2790,6 +3246,12 @@ function AppShell({
                   <ExploreView
                     matches={allMatches}
                     defaultCity={state.profile.city}
+                    customCities={customCities}
+                    isAuthenticated={Boolean(firebaseUser && !state.demoMode)}
+                    onRequireAuth={() => setEnteredSession(false)}
+                    onRequestMissingCity={handleRequestMissingCity}
+                    onOpenCityPage={handleOpenCityPage}
+                    onReportListing={(opp) => handleOpenOpportunity(opp.id)}
                     savedIds={state.savedIds}
                     registeredIds={registeredIds}
                     compareIds={state.compareIds}
@@ -2818,6 +3280,42 @@ function AppShell({
                       }))
                     }
                     onToast={(msg) => showToast(msg)}
+                  />
+                )}
+
+                {activePage === 'city' && (
+                  <CityPage
+                    cityName={selectedCityHub?.cityName || state.profile.city || 'Bengaluru'}
+                    stateName={selectedCityHub?.stateName || state.profile.state}
+                    customCities={customCities}
+                    matches={allMatchesUnfiltered}
+                    loadingOpportunities={loadingOpportunities}
+                    savedIds={state.savedIds}
+                    registeredIds={registeredIds}
+                    compareIds={state.compareIds}
+                    collectionBoards={state.collectionBoards}
+                    deadlineReminders={state.deadlineReminders || {}}
+                    language={state.language}
+                    currency={state.currency || 'INR'}
+                    reducedMotion={reducedMotion}
+                    isAlertSubscribed={cityAlerts.some(
+                      (a) =>
+                        a.city.toLowerCase() ===
+                        (selectedCityHub?.cityName || state.profile.city || 'Bengaluru').toLowerCase()
+                    )}
+                    isAuthenticated={Boolean(firebaseUser && !state.demoMode)}
+                    onSelectCity={(cityName, st) => setSelectedCityHub({ cityName, stateName: st })}
+                    onToggleCityAlert={handleToggleCityAlert}
+                    onRequestMissingCity={handleRequestMissingCity}
+                    onSelectOpportunity={handleOpenOpportunity}
+                    onToggleSave={handleToggleSave}
+                    onToggleCompare={handleToggleCompare}
+                    onSetDeadlineReminder={handleSetDeadlineReminder}
+                    onAddToBoard={handleAddToBoard}
+                    onReportListing={(opp) => handleOpenOpportunity(opp.id)}
+                    onToast={(msg) => showToast(msg)}
+                    onRequireAuth={() => setEnteredSession(false)}
+                    onExploreAll={() => navigateTo('explore')}
                   />
                 )}
 
@@ -2868,6 +3366,10 @@ function AppShell({
                     onReferralCopied={handleReferralCopied}
                     onSimulateFriendJoin={() => handleFriendJoinedReferral()}
                     onToast={(msg) => showToast(msg)}
+                    customCities={customCities}
+                    onRequestMissingCity={handleRequestMissingCity}
+                    isAuthenticated={Boolean(firebaseUser && !state.demoMode)}
+                    onRequireAuth={() => setEnteredSession(false)}
                   />
                 )}
 
@@ -2892,16 +3394,25 @@ function AppShell({
 
                 {activePage === 'organiser' && (
                   <OrganiserView
-                    opportunities={allOpportunities}
+                    opportunities={
+                      organiserOpportunities.length > 0
+                        ? organiserOpportunities
+                        : state.customOpportunities
+                    }
                     registrations={state.registrations}
                     language={state.language}
                     proUnlocked={Boolean(state.organiserProUnlocked)}
                     organiserPlanTier={state.organiserPlanTier || 'free'}
                     currency={state.currency || 'INR'}
                     commissionPct={(state.economyConfig || DEFAULT_ECONOMY_CONFIG).platformCommissionPct}
-                    organiserInvoices={adminDemoData ? INITIAL_ORGANISER_INVOICES : (state.organiserInvoices || [])}
-                    applicants={state.organiserApplicants || INITIAL_ORGANISER_APPLICANTS}
+                    organiserInvoices={adminDemoData ? DEMO_ORGANISER_INVOICES : (state.organiserInvoices || [])}
+                    applicants={adminDemoData ? DEMO_ORGANISER_APPLICANTS : (state.organiserApplicants || [])}
                     savedCount={state.savedIds.length}
+                    authUserUid={firebaseUser?.uid || null}
+                    customCities={customCities}
+                    isAuthenticated={Boolean(firebaseUser && !state.demoMode)}
+                    onRequireAuth={() => setEnteredSession(false)}
+                    onRequestMissingCity={handleRequestMissingCity}
                     demoData={adminDemoData}
                     onUnlockPro={handleUnlockOrganiserPro}
                     onUpgradePlan={handleUpgradeOrganiserPlan}
@@ -2921,7 +3432,7 @@ function AppShell({
                     currency={state.currency || 'INR'}
                     economyConfig={state.economyConfig || DEFAULT_ECONOMY_CONFIG}
                     transactions={state.walletTransactions || []}
-                    withdrawalRequests={state.withdrawalRequests || INITIAL_WITHDRAWAL_REQUESTS}
+                    withdrawalRequests={state.withdrawalRequests || []}
                     hasDeviceWarning={(state.flaggedActivities || []).some(
                       (f) => f.status === 'open' && f.deviceId === (state.profile.deviceId || getOrCreateDeviceId())
                     )}
@@ -2960,6 +3471,10 @@ function AppShell({
                     profile={state.profile}
                     application={state.ambassadorApplication || INITIAL_AMBASSADOR_APPLICATION}
                     reducedMotion={reducedMotion}
+                    customCities={customCities}
+                    isAuthenticated={Boolean(firebaseUser && !state.demoMode)}
+                    onRequireAuth={() => setEnteredSession(false)}
+                    onRequestMissingCity={handleRequestMissingCity}
                     onSubmitApplication={handleSubmitAmbassador}
                     onCopyReferralLink={handleReferralCopied}
                   />
@@ -3202,8 +3717,16 @@ function AppShell({
                         ...prev,
                         feedbackSubmissions: [fb, ...prev.feedbackSubmissions],
                       }));
-                      if (firebaseUser?.emailVerified && !state.demoMode) {
-                        void submitFeedbackToFirestore(firebaseUser.uid, fb).catch(() => {});
+                      if (firebaseUser && !state.demoMode) {
+                        const saveFb = () => {
+                          void submitFeedbackToFirestore(firebaseUser.uid, fb).catch(() => {
+                            showToast('Failed to send feedback to Firestore.', {
+                              retryLabel: 'Retry',
+                              onRetry: saveFb,
+                            });
+                          });
+                        };
+                        saveFb();
                       }
                       showToast('Thank you for your feedback!');
                     }}
@@ -3222,13 +3745,17 @@ function AppShell({
                 {activePage === 'admin' && (
                   <AdminPortalPage
                     profile={state.profile}
+                    authUserUid={firebaseUser?.uid || null}
                     authUserEmail={firebaseUser?.email || null}
                     isDemoMode={Boolean(state.demoMode || !firebaseUser)}
-                    opportunities={allOpportunities}
-                    adminRevenue={adminDemoData ? INITIAL_ADMIN_REVENUE : (state.adminRevenue || { monthlySeries: [], plans: [], promotions: [], payouts: [], rewardsFulfillmentCostInr: 0 })}
+                    opportunities={adminOpportunities}
+                    adminRevenue={adminDemoData ? DEMO_ADMIN_REVENUE : (state.adminRevenue || EMPTY_ADMIN_REVENUE)}
+                    realStats={realAdminStats}
+                    customCities={customCities}
+                    cityRequests={cityRequests}
                     economyConfig={state.economyConfig || DEFAULT_ECONOMY_CONFIG}
-                    withdrawalRequests={state.withdrawalRequests || INITIAL_WITHDRAWAL_REQUESTS}
-                    flaggedActivities={state.flaggedActivities || INITIAL_FLAGGED_ACTIVITY}
+                    withdrawalRequests={adminDemoData ? DEMO_WITHDRAWAL_REQUESTS : (state.withdrawalRequests || [])}
+                    flaggedActivities={adminDemoData ? DEMO_FLAGGED_ACTIVITY : (state.flaggedActivities || [])}
                     abuseReports={state.abuseReports || []}
                     currency={state.currency || 'INR'}
                     demoData={adminDemoData}
@@ -3240,21 +3767,26 @@ function AppShell({
                     onUpdateEconomyConfig={handleUpdateEconomyConfig}
                     onModerateWithdrawal={handleModerateWithdrawal}
                     onModerateFlagged={handleModerateFlagged}
-                    onResolveAbuseReport={(reportId) =>
+                    onResolveAbuseReport={(reportId) => {
                       setState((prev) => ({
                         ...prev,
                         abuseReports: (prev.abuseReports || []).map((r) =>
                           r.id === reportId ? { ...r, status: 'reviewed' } : r
                         ),
-                      }))
-                    }
-                    onUpdateOpportunityStatus={(id, status) => {
-                      if (status === 'rejected') {
-                        setState((prev) => ({
-                          ...prev,
-                          dismissedIds: [...prev.dismissedIds, id],
-                        }));
+                      }));
+                      if (firebaseUser && state.profile.role === 'admin' && !state.demoMode) {
+                        void updateReportStatusInFirestore(reportId, 'reviewed').catch(() => undefined);
+                        void fetchRealAdminStats().then(setRealAdminStats).catch(() => undefined);
                       }
+                    }}
+                    onUpdateOpportunityStatus={handleUpdateOpportunityStatus}
+                    onCreateAdminListing={handleCreateAdminListing}
+                    onEditOpportunity={handleEditOpportunity}
+                    onDeleteOpportunity={handleDeleteOpportunity}
+                    onModerateCityRequest={handleModerateCityRequest}
+                    onCitiesImported={() => {
+                      void fetchCitiesFromFirestore().then(setCustomCities).catch(() => undefined);
+                      void fetchRealAdminStats().then(setRealAdminStats).catch(() => undefined);
                     }}
                     onVerifyOrganiser={() => {
                       showToast('Organiser verification badge granted!');
@@ -3275,7 +3807,17 @@ function AppShell({
                         ],
                       }));
                     }}
-                    onToast={(msg) => showToast(msg)}
+                    onAdminUpdateOwnPoints={(nextPoints) =>
+                      setState((prev) => ({
+                        ...prev,
+                        profile: {
+                          ...prev.profile,
+                          points: nextPoints,
+                          rank: getUserRank(nextPoints),
+                        },
+                      }))
+                    }
+                    onToast={showToast}
                     onExit={() => navigateTo('home')}
                   />
                 )}
@@ -3459,7 +4001,7 @@ function AppShell({
             registrationRecord={state.registrations.find(
               (r) => r.opportunityId === selectedMatch.opportunity.id && r.status !== 'cancelled'
             )}
-            mentorBookings={state.mentorBookings || INITIAL_MENTOR_BOOKINGS}
+            mentorBookings={state.mentorBookings || []}
             deadlineReminder={(state.deadlineReminders || {})[selectedMatch.opportunity.id]}
             currency={state.currency || 'INR'}
             language={state.language}
@@ -3518,12 +4060,16 @@ function AppShell({
         notifications={state.notifications}
         language={state.language}
         onClose={() => setNotificationsOpen(false)}
-        onMarkAllRead={() =>
+        onMarkAllRead={() => {
+          const unreadIds = state.notifications.filter((n) => !n.read).map((n) => n.id);
           setState((prev) => ({
             ...prev,
             notifications: prev.notifications.map((n) => ({ ...n, read: true })),
-          }))
-        }
+          }));
+          if (firebaseUser && !state.demoMode && unreadIds.length > 0) {
+            void markAllUserNotificationsReadInFirestore(firebaseUser.uid, unreadIds).catch(() => undefined);
+          }
+        }}
         onSelectOpportunity={handleOpenOpportunity}
       />
 
@@ -3579,7 +4125,7 @@ function AppShell({
           role="status"
           className="fixed bottom-32 right-4 z-50 flex items-center gap-3 rounded-2xl border border-slate-200/90 bg-[#0F172A] px-4 py-3 text-xs font-semibold text-white shadow-xl md:bottom-16 dark:border-slate-700/90 dark:bg-[#0F172A]"
         >
-          <Award className="w-3.5 h-3.5 text-[#22D3EE]" />
+          <Award className="w-3.5 h-3.5 shrink-0 text-[#22D3EE]" />
           <span>{toast.message}</span>
           {toast.undoId && (
             <button
@@ -3590,6 +4136,27 @@ function AppShell({
               Undo
             </button>
           )}
+          {toast.onRetry && (
+            <button
+              type="button"
+              onClick={() => {
+                const retryFn = toast.onRetry;
+                setToast(null);
+                retryFn?.();
+              }}
+              className="rounded-lg bg-[#22D3EE]/20 px-2.5 py-1 font-bold text-[#22D3EE] hover:bg-[#22D3EE]/30 transition"
+            >
+              {toast.retryLabel || 'Retry'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setToast(null)}
+            aria-label="Dismiss notification"
+            className="text-slate-400 hover:text-white transition"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
         </div>
       )}
     </div>

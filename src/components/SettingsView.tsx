@@ -83,7 +83,7 @@ const SECTIONS: {
   { id: 'discovery', label: 'Discovery Preferences', keywords: 'radius distance difficulty weekend morning mode cost', icon: <Compass className="w-4 h-4" /> },
   { id: 'language', label: 'Language & Region', keywords: 'hindi marathi tamil bengali spanish french date time km miles', icon: <Globe className="w-4 h-4" /> },
   { id: 'accessibility', label: 'Accessibility', keywords: 'contrast text scale dyslexia focus targets screen reader colorblind', icon: <Accessibility className="w-4 h-4" /> },
-  { id: 'account', label: 'Account & Backup', keywords: 'export import json reset defaults backup', icon: <UserCheck className="w-4 h-4" /> },
+  { id: 'account', label: 'Account & Backup', keywords: 'password change security reauthenticate export import json reset defaults backup', icon: <UserCheck className="w-4 h-4" /> },
   { id: 'about', label: 'About Launchpad 2.0', keywords: 'changelog version shortcuts credits', icon: <Info className="w-4 h-4" /> },
 ];
 
@@ -1434,25 +1434,25 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
 
               {/* Change Password */}
-              <div className="p-5 rounded-2xl border border-white/10 bg-slate-900/60 space-y-4">
+              <div className="p-5 rounded-2xl border border-slate-200/90 bg-slate-900/[0.03] dark:border-white/10 dark:bg-slate-900/60 space-y-4">
                 <div className="flex items-center gap-2">
-                  <Lock className="w-4 h-4 text-cyan-400" />
-                  <h3 className="text-sm font-bold text-white">Change Password</h3>
+                  <Lock className="w-4 h-4 text-[#0891B2] dark:text-cyan-400" />
+                  <h3 className="text-sm font-bold text-[#0F172A] dark:text-white">Change Password</h3>
                 </div>
                 <form onSubmit={handleChangePassword} className="space-y-3">
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">Current Password</label>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Current Password</label>
                     <input
                       type="password"
                       required
                       value={currentPassword}
                       onChange={(e) => setCurrentPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-3 text-xs text-white placeholder-white/30 focus:border-cyan-400 focus:outline-none"
+                      className="w-full min-h-[40px] rounded-xl border border-slate-900/15 bg-white px-3 text-xs text-[#0F172A] placeholder-slate-400 focus:border-cyan-400 focus:outline-none dark:border-white/15 dark:bg-white/5 dark:text-white dark:placeholder-white/30"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-slate-300 mb-1">New Password (6+ chars)</label>
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">New Password (6+ chars)</label>
                     <input
                       type="password"
                       required
@@ -1460,7 +1460,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       value={newPassword}
                       onChange={(e) => setNewPassword(e.target.value)}
                       placeholder="••••••••"
-                      className="w-full min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-3 text-xs text-white placeholder-white/30 focus:border-cyan-400 focus:outline-none"
+                      className="w-full min-h-[40px] rounded-xl border border-slate-900/15 bg-white px-3 text-xs text-[#0F172A] placeholder-slate-400 focus:border-cyan-400 focus:outline-none dark:border-white/15 dark:bg-white/5 dark:text-white dark:placeholder-white/30"
                     />
                   </div>
                   <button

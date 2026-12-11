@@ -10,15 +10,19 @@ import {
   Sparkles,
   Users,
 } from 'lucide-react';
-import { CITIES } from '../data/categories';
 import { AMBASSADOR_TIERS } from '../data/earningData';
 import { useSound } from '../hooks/useSound';
-import { AmbassadorApplication, UserProfile } from '../types/launchpad';
+import { AmbassadorApplication, IndiaCity, UserProfile } from '../types/launchpad';
+import { IndiaLocationPicker } from './IndiaLocationPicker';
 
 interface AmbassadorPageProps {
   profile: UserProfile;
   application: AmbassadorApplication;
   reducedMotion: boolean;
+  customCities?: IndiaCity[];
+  isAuthenticated?: boolean;
+  onRequireAuth?: () => void;
+  onRequestMissingCity?: (payload: { name: string; state: string; district: string }) => Promise<boolean> | boolean;
   onSubmitApplication: (
     data: Omit<AmbassadorApplication, 'status' | 'submittedAtISO'>
   ) => void;
@@ -29,6 +33,10 @@ export const AmbassadorPage: React.FC<AmbassadorPageProps> = ({
   profile,
   application,
   reducedMotion,
+  customCities = [],
+  isAuthenticated = true,
+  onRequireAuth,
+  onRequestMissingCity,
   onSubmitApplication,
   onCopyReferralLink,
 }) => {
@@ -104,7 +112,7 @@ export const AmbassadorPage: React.FC<AmbassadorPageProps> = ({
               ) : (
                 <span className="inline-flex items-center gap-1 rounded-full bg-[#FACC15]/15 px-3 py-1 text-[11px] font-bold text-[#A16207] dark:text-[#FACC15]">
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>+75 Welcome Points on Apply</span>
+                  <span>+50 Welcome Points on Apply</span>
                 </span>
               )}
             </div>
@@ -220,7 +228,7 @@ export const AmbassadorPage: React.FC<AmbassadorPageProps> = ({
                 </div>
               </div>
               <span className="rounded-xl bg-[#2DD4BF]/15 px-3 py-1.5 font-mono-tabular text-xs font-bold text-[#0D9488] dark:text-[#2DD4BF]">
-                +75 Welcome Bonus Credited
+                +50 Welcome Bonus Credited
               </span>
             </div>
 
@@ -249,12 +257,12 @@ export const AmbassadorPage: React.FC<AmbassadorPageProps> = ({
                   Apply to Become a Launchpad Ambassador
                 </h2>
                 <p className="text-xs text-slate-900/65 dark:text-[#94A3B8]">
-                  Takes under 30 seconds. Receive instant Campus Envoy activation and +75 Launch Points.
+                  Takes under 30 seconds. Receive instant Campus Envoy activation and +50 Launch Points.
                 </p>
               </div>
               <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D9488] dark:text-[#2DD4BF]">
                 <Users className="w-4 h-4" />
-                420+ active student & city leads
+                Campus & city leads across India
               </span>
             </div>
 
@@ -291,20 +299,22 @@ export const AmbassadorPage: React.FC<AmbassadorPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]">
-                  City Hub
-                </label>
-                <select
+                <IndiaLocationPicker
+                  label="City Hub"
                   value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  className="mt-1.5 w-full min-h-[42px] rounded-xl border border-slate-900/15 bg-white px-3 text-sm text-[#0F172A] dark:border-white/15 dark:bg-[#0F172A] dark:text-[#F8FAFC]"
-                >
-                  {CITIES.map((c) => (
-                    <option key={c.name} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+                  selectedMode="city"
+                  allowAnywhere={false}
+                  allowOnline={false}
+                  compact
+                  customCities={customCities}
+                  isAuthenticated={isAuthenticated}
+                  onRequireAuth={onRequireAuth}
+                  onRequestMissingCity={onRequestMissingCity}
+                  onPlayClick={() => play('tap')}
+                  onSelect={(sel) => {
+                    if (sel.city) setCity(sel.city);
+                  }}
+                />
               </div>
 
               <div>
@@ -340,7 +350,7 @@ export const AmbassadorPage: React.FC<AmbassadorPageProps> = ({
               className="aurora-cta-bg min-h-[46px] inline-flex items-center justify-center gap-2 rounded-xl px-6 text-sm font-bold text-white shadow-md hover:brightness-110 transition"
             >
               <Sparkles className="w-4 h-4" />
-              <span>Submit Ambassador Application (+75 pts)</span>
+              <span>Submit Ambassador Application (+50 pts)</span>
             </button>
           </form>
         )}

@@ -732,6 +732,7 @@ export interface OrganiserInvoice {
 
 export interface AbuseReport {
   id: string;
+  opportunityId?: string;
   targetRef: string;
   category: string;
   details: string;

@@ -34,7 +34,8 @@ import {
   Wallet,
   X,
 } from 'lucide-react';
-import { CITIES, EVENT_TYPES, INTEREST_CATEGORIES } from '../data/categories';
+import { EVENT_TYPES, INTEREST_CATEGORIES } from '../data/categories';
+import { resolveIndiaCity } from '../data/indiaCities';
 import {
   ORGANISER_PRICING_PLANS,
   OrganiserPricingPlan,
@@ -48,6 +49,7 @@ import {
   CurrencyCode,
   EventMode,
   EventType,
+  IndiaCity,
   InterestCategory,
   LanguageCode,
   Opportunity,
@@ -57,6 +59,7 @@ import {
   PaidCategory,
   RegistrationRecord,
 } from '../types/launchpad';
+import { IndiaLocationPicker } from './IndiaLocationPicker';
 import { QrCodeSvg } from './QrCodeSvg';
 
 interface OrganiserViewProps {
@@ -70,13 +73,18 @@ interface OrganiserViewProps {
   organiserInvoices?: OrganiserInvoice[];
   applicants: OrganiserApplicant[];
   savedCount?: number;
+  authUserUid?: string | null;
+  customCities?: IndiaCity[];
+  isAuthenticated?: boolean;
+  onRequireAuth?: () => void;
+  onRequestMissingCity?: (payload: { name: string; state: string; district: string }) => Promise<boolean> | boolean;
   onUnlockPro: () => void;
   onUpgradePlan?: (tier: OrganiserPlanTier) => void;
   onChangeCurrency?: (currency: CurrencyCode) => void;
   onUpdateApplicantStatus: (applicantId: string, status: 'accepted' | 'rejected') => void;
   onCheckInApplicant: (ticketCodeOrId: string, opportunityId: string) => boolean;
   onCreateOpportunity: (opp: Opportunity, invoice?: OrganiserInvoice) => void;
-  onVerifyCustomOrganiser: (oppId: string) => void;
+  onVerifyCustomOrganiser?: (oppId: string) => void;
   onSelectOpportunity: (id: string) => void;
   onToast?: (msg: string) => void;
   demoData?: boolean;
@@ -96,13 +104,17 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
   organiserInvoices = [],
   applicants,
   savedCount = 0,
+  authUserUid,
+  customCities = [],
+  isAuthenticated = false,
+  onRequireAuth,
+  onRequestMissingCity,
   onUnlockPro,
   onUpgradePlan,
   onChangeCurrency,
   onUpdateApplicantStatus,
   onCheckInApplicant,
   onCreateOpportunity,
-  onVerifyCustomOrganiser,
   onSelectOpportunity,
   onToast,
   demoData = false,
@@ -154,16 +166,27 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
   const [skillsInput, setSkillsInput] = useState('React, Figma');
   const [summary, setSummary] = useState('');
   const [description, setDescription] = useState('');
+  const [deadlineDate, setDeadlineDate] = useState(
+    () => new Date(Date.now() + 7 * 86400000).toISOString().slice(0, 10)
+  );
+  const [applyLink, setApplyLink] = useState('');
+  const [sourceUrl, setSourceUrl] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [formError, setFormError] = useState<string | null>(null);
   const [selectedInvoice, setSelectedInvoice] = useState<OrganiserInvoice | null>(null);
 
-  // Organiser's managed listings = user-created listings + featured org listings
+  // Organiser's managed listings = strictly creator's real listings (unless demoData is ON)
   const managedListings = useMemo(() => {
-    const userCreated = opportunities.filter((o) => o.isUserCreated);
-    const featuredOrg = opportunities.slice(0, 4);
+    const owned = opportunities.filter(
+      (o) =>
+        (authUserUid && (o.createdBy === authUserUid || o.organiser.id === authUserUid)) ||
+        Boolean(o.isUserCreated)
+    );
+    if (!demoData) return owned;
     const map = new Map<string, Opportunity>();
-    [...userCreated, ...featuredOrg].forEach((o) => map.set(o.id, o));
+    [...owned, ...opportunities.slice(0, 4)].forEach((o) => map.set(o.id, o));
     return Array.from(map.values());
-  }, [opportunities]);
+  }, [opportunities, authUserUid, demoData]);
 
   // Merge seeded applicants + live user registrations so RSVPs immediately show in Applicant Manager & Check-In
   const combinedApplicants = useMemo<OrganiserApplicant[]>(() => {
@@ -195,12 +218,13 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
     () => managedListings.reduce((acc, o) => acc + o.viewsCount, 0),
     [managedListings]
   );
-  const totalSaves = useMemo(
-    () =>
+  const totalSaves = useMemo(() => {
+    if (!demoData) return savedCount;
+    return (
       managedListings.reduce((acc, o, idx) => acc + Math.round(o.viewsCount * (0.19 + idx * 0.02)), 0) +
-      savedCount,
-    [managedListings, savedCount]
-  );
+      savedCount
+    );
+  }, [managedListings, savedCount, demoData]);
   const totalApplicants = useMemo(
     () =>
       managedListings.reduce((acc, o) => acc + o.registeredCount, 0) + combinedApplicants.length,
@@ -213,8 +237,9 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
     return Math.round((checkedInCount / activePool.length) * 100);
   }, [combinedApplicants]);
 
-  // 7-day line chart data
+  // 7-day line chart data (empty state unless Demo Data is enabled)
   const sevenDayTrendData = useMemo(() => {
+    if (!demoData) return [];
     const baseViews = Math.max(240, Math.round(totalViews / 14));
     const baseSaves = Math.max(45, Math.round(totalSaves / 14));
     const baseApps = Math.max(18, Math.round(totalApplicants / 14));
@@ -226,17 +251,17 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
       Saves: Math.round(baseSaves * factors[idx]),
       Applicants: Math.round(baseApps * factors[idx]) + (idx === 6 ? combinedApplicants.length % 7 : 0),
     }));
-  }, [totalViews, totalSaves, totalApplicants, combinedApplicants.length]);
+  }, [demoData, totalViews, totalSaves, totalApplicants, combinedApplicants.length]);
 
   // Top-listing bar chart data
   const topListingBarData = useMemo(() => {
     return managedListings.slice(0, 5).map((opp, idx) => ({
       name: opp.title.length > 16 ? `${opp.title.slice(0, 15)}…` : opp.title,
       Views: opp.viewsCount,
-      Saves: Math.round(opp.viewsCount * (0.18 + idx * 0.02)),
+      ...(demoData ? { Saves: Math.round(opp.viewsCount * (0.18 + idx * 0.02)) } : {}),
       Applicants: opp.registeredCount,
     }));
-  }, [managedListings]);
+  }, [managedListings, demoData]);
 
   // Filtered Applicant Manager list
   const filteredApplicants = useMemo(() => {
@@ -302,29 +327,53 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!title.trim() || !summary.trim()) return;
+    setFormError(null);
+    if (!title.trim() || (!summary.trim() && !description.trim())) {
+      setFormError('Title and description/summary are required.');
+      return;
+    }
+    const cleanApply = applyLink.trim();
+    const cleanSource = sourceUrl.trim();
+    if (!/^https?:\/\/.+/i.test(cleanApply) || !/^https?:\/\/.+/i.test(cleanSource)) {
+      setFormError('Both Official Apply Link and Source URL must be valid http:// or https:// links.');
+      return;
+    }
+    if (!deadlineDate) {
+      setFormError('Please specify an application deadline date.');
+      return;
+    }
 
-    const cityObj = CITIES.find((c) => c.name === city) || CITIES[0];
+    const effectiveCity = mode === 'online' ? 'Online' : city || 'Bengaluru';
+    const cityObj = effectiveCity !== 'Online' ? resolveIndiaCity(effectiveCity, customCities) : undefined;
     const now = Date.now();
     const cleanBudget = isPaidRewardListing ? Math.max(200, Math.round(escrowBudgetInr)) : 0;
     const commissionInr = Math.round((cleanBudget * commissionPct) / 100);
     const totalChargedInr = cleanBudget + commissionInr;
+    const deadlineISO = new Date(`${deadlineDate}T23:59:00`).toISOString();
 
     const opp: Opportunity = {
-      id: `opp-custom-${now}`,
+      id: `opp-${now.toString(36)}`,
       title: title.trim(),
-      summary: summary.trim(),
+      summary: summary.trim() || description.trim().slice(0, 140),
       description: description.trim() || summary.trim(),
       category,
       eventType,
       mode,
-      city,
-      venue: mode === 'online' ? 'Online Live Session' : venue.trim() || `${city} Community Hub`,
-      lat: cityObj.lat,
-      lng: cityObj.lng,
-      dateISO: new Date(now + 5 * 24 * 3600 * 1000).toISOString(),
-      deadlineISO: new Date(now + 3 * 24 * 3600 * 1000).toISOString(),
+      city: effectiveCity,
+      state: cityObj?.state,
+      district: cityObj?.district,
+      venue: mode === 'online' ? 'Online Live Session' : venue.trim() || `${effectiveCity} Community Hub`,
+      lat: cityObj?.lat ?? 20.5937,
+      lng: cityObj?.lng ?? 78.9629,
+      dateISO: deadlineISO,
+      deadlineISO,
       postedAtISO: new Date(now).toISOString(),
+      applyLink: cleanApply,
+      sourceUrl: cleanSource,
+      contactEmail: contactEmail.trim() || undefined,
+      status: 'pending',
+      verifiedSource: false,
+      createdBy: authUserUid || undefined,
       isFree,
       priceLabel: isPaidRewardListing
         ? `Paid ${formatCurrencyAmount(cleanBudget, effectiveCurrency)}`
@@ -344,18 +393,19 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
       requirements: ['Open to curious learners'],
       learningTips: {},
       totalSpots: Math.max(5, totalSpots),
-      registeredCount: 1,
-      viewsCount: 14,
+      registeredCount: 0,
+      viewsCount: 0,
       beginnerFriendly: true,
       organiser: {
-        id: `org-custom-${now}`,
+        id: authUserUid || `org-${now.toString(36)}`,
         name: orgName.trim() || 'Community Organiser',
         verified: false,
         verificationStatus: 'pending',
         rating: 5.0,
         pastEventsCount: 1,
         bio: orgBio.trim(),
-        city,
+        city: effectiveCity,
+        website: cleanSource,
       },
       isUserCreated: true,
     };
@@ -380,6 +430,10 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
     setSummary('');
     setDescription('');
     setVenue('');
+    setApplyLink('');
+    setSourceUrl('');
+    setContactEmail('');
+    setFormError(null);
     setShowForm(false);
     setActiveTab(createdInvoice ? 'earnings' : 'listings');
   };
@@ -520,31 +574,104 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
               </select>
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]">
-                City & Mode
+            <div className="sm:col-span-2">
+              <label className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8] mb-1.5">
+                Location (India City / Online) &amp; Format Mode
               </label>
-              <div className="mt-1.5 flex gap-2">
-                <select
-                  value={city}
-                  onChange={(e) => setCity(e.target.value)}
-                  className="flex-1 min-h-[42px] rounded-xl border border-slate-900/15 bg-white px-3 text-sm text-[#0F172A] dark:border-slate-700/90 dark:bg-[#0F172A] dark:text-[#F8FAFC]"
-                >
-                  {CITIES.map((c) => (
-                    <option key={c.name} value={c.name}>
-                      {c.name}
-                    </option>
-                  ))}
-                </select>
+              <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-start">
+                <div className="flex-1">
+                  <IndiaLocationPicker
+                    value={mode === 'online' ? 'Online' : city}
+                    selectedMode={mode === 'online' ? 'online' : 'city'}
+                    allowAnywhere={false}
+                    allowOnline
+                    compact
+                    customCities={customCities}
+                    isAuthenticated={isAuthenticated}
+                    onRequireAuth={onRequireAuth}
+                    onRequestMissingCity={onRequestMissingCity}
+                    onSelect={(sel) => {
+                      if (sel.mode === 'online') {
+                        setMode('online');
+                        setCity('Online');
+                      } else {
+                        setMode('in-person');
+                        setCity(sel.city);
+                      }
+                    }}
+                  />
+                </div>
                 <select
                   value={mode}
-                  onChange={(e) => setMode(e.target.value as EventMode)}
+                  onChange={(e) => {
+                    const nextMode = e.target.value as EventMode;
+                    setMode(nextMode);
+                    if (nextMode === 'online') {
+                      setCity('Online');
+                    } else if (city === 'Online') {
+                      setCity('Bengaluru');
+                    }
+                  }}
                   className="min-h-[42px] rounded-xl border border-slate-900/15 bg-white px-3 text-sm text-[#0F172A] dark:border-slate-700/90 dark:bg-[#0F172A] dark:text-[#F8FAFC]"
                 >
                   <option value="in-person">In-person</option>
                   <option value="online">Online</option>
                 </select>
               </div>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]">
+                Deadline Date *
+              </label>
+              <input
+                type="date"
+                required
+                value={deadlineDate}
+                onChange={(e) => setDeadlineDate(e.target.value)}
+                className="mt-1.5 w-full min-h-[42px] rounded-xl border border-slate-900/15 bg-white px-3 text-sm text-[#0F172A] dark:border-slate-700/90 dark:bg-white/5 dark:text-[#F8FAFC]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]">
+                Contact Email (optional)
+              </label>
+              <input
+                type="email"
+                value={contactEmail}
+                onChange={(e) => setContactEmail(e.target.value)}
+                placeholder="organiser@domain.in"
+                className="mt-1.5 w-full min-h-[42px] rounded-xl border border-slate-900/15 bg-white px-3 text-sm text-[#0F172A] dark:border-slate-700/90 dark:bg-white/5 dark:text-[#F8FAFC]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]">
+                Official Apply Link * (https://...)
+              </label>
+              <input
+                type="url"
+                required
+                value={applyLink}
+                onChange={(e) => setApplyLink(e.target.value)}
+                placeholder="https://example.org/apply"
+                className="mt-1.5 w-full min-h-[42px] rounded-xl border border-slate-900/15 bg-white px-3 text-sm text-[#0F172A] dark:border-slate-700/90 dark:bg-white/5 dark:text-[#F8FAFC]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]">
+                Official Source / Verification URL * (https://...)
+              </label>
+              <input
+                type="url"
+                required
+                value={sourceUrl}
+                onChange={(e) => setSourceUrl(e.target.value)}
+                placeholder="https://example.org/announcement"
+                className="mt-1.5 w-full min-h-[42px] rounded-xl border border-slate-900/15 bg-white px-3 text-sm text-[#0F172A] dark:border-slate-700/90 dark:bg-white/5 dark:text-[#F8FAFC]"
+              />
             </div>
 
             <div>
@@ -617,7 +744,7 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
 
           <div>
             <label className="block text-xs font-semibold text-slate-900/70 dark:text-[#94A3B8]">
-              Full Details & Organiser Bio
+              Full Details &amp; Organiser Bio
             </label>
             <textarea
               rows={3}
@@ -627,6 +754,12 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
               className="mt-1.5 w-full rounded-xl border border-slate-900/15 bg-white p-3 text-sm text-[#0F172A] dark:border-slate-700/90 dark:bg-white/5 dark:text-[#F8FAFC]"
             />
           </div>
+
+          {formError && (
+            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs font-semibold text-rose-500">
+              {formError}
+            </div>
+          )}
 
           {/* Paid Bounty / Escrow Funding Toggle */}
           <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/[0.07] p-4 space-y-3">
@@ -715,7 +848,9 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
           <div className="mt-1 font-display font-mono-tabular text-2xl sm:text-3xl font-bold text-[#0F172A] dark:text-[#F8FAFC]">
             {totalViews.toLocaleString()}
           </div>
-          <div className="mt-1 text-[11px] font-medium text-[#2DD4BF]">+18% vs last 7d</div>
+          <div className="mt-1 text-[11px] font-medium text-[#2DD4BF]">
+            {demoData ? '+18% vs last 7d (Demo)' : 'Tracked listing views'}
+          </div>
         </div>
 
         <div className="glass-surface rounded-2xl border border-slate-200/90 bg-white/85 p-5 dark:border-slate-800/90 dark:bg-slate-900/70">
@@ -842,47 +977,56 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
                 <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-[#F8FAFC]">
                   7-Day Funnel Velocity (Views · Saves · Applicants)
                 </h3>
-                <div className="mt-3 h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <LineChart data={sevenDayTrendData} margin={{ top: 8, right: 12, left: -14, bottom: 4 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
-                      <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#94A3B8' }} />
-                      <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#070B14',
-                          borderColor: 'rgba(255,255,255,0.15)',
-                          borderRadius: '12px',
-                          color: '#F8FAFC',
-                          fontSize: '12px',
-                        }}
-                      />
-                      <Legend wrapperStyle={{ fontSize: '11px' }} />
-                      <Line
-                        type="monotone"
-                        dataKey="Views"
-                        stroke={themeDef.defaultAccent}
-                        strokeWidth={2.5}
-                        dot={{ r: 3 }}
-                        activeDot={{ r: 5 }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="Saves"
-                        stroke="#FACC15"
-                        strokeWidth={2.5}
-                        dot={{ r: 3 }}
-                      />
-                      <Line
-                        type="monotone"
-                        dataKey="Applicants"
-                        stroke="#2DD4BF"
-                        strokeWidth={2.5}
-                        dot={{ r: 3 }}
-                      />
-                    </LineChart>
-                  </ResponsiveContainer>
-                </div>
+                {sevenDayTrendData.length === 0 ? (
+                  <div className="mt-3 h-64 w-full flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300/80 text-xs text-slate-900/60 dark:border-white/15 dark:text-[#94A3B8]">
+                    <span>No 7-day funnel history recorded yet</span>
+                    <span className="mt-1 text-[11px] opacity-75">
+                      Real view &amp; applicant totals update automatically from Firestore activity.
+                    </span>
+                  </div>
+                ) : (
+                  <div className="mt-3 h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <LineChart data={sevenDayTrendData} margin={{ top: 8, right: 12, left: -14, bottom: 4 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
+                        <XAxis dataKey="day" tick={{ fontSize: 11, fill: '#94A3B8' }} />
+                        <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#070B14',
+                            borderColor: 'rgba(255,255,255,0.15)',
+                            borderRadius: '12px',
+                            color: '#F8FAFC',
+                            fontSize: '12px',
+                          }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                        <Line
+                          type="monotone"
+                          dataKey="Views"
+                          stroke={themeDef.defaultAccent}
+                          strokeWidth={2.5}
+                          dot={{ r: 3 }}
+                          activeDot={{ r: 5 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="Saves"
+                          stroke="#FACC15"
+                          strokeWidth={2.5}
+                          dot={{ r: 3 }}
+                        />
+                        <Line
+                          type="monotone"
+                          dataKey="Applicants"
+                          stroke="#2DD4BF"
+                          strokeWidth={2.5}
+                          dot={{ r: 3 }}
+                        />
+                      </LineChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </div>
 
               {/* Top-Listing Bar Chart */}
@@ -890,28 +1034,34 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
                 <h3 className="font-display text-sm font-bold text-[#0F172A] dark:text-[#F8FAFC]">
                   Top Listings Performance
                 </h3>
-                <div className="mt-3 h-64 w-full">
-                  <ResponsiveContainer width="100%" height="100%">
-                    <BarChart data={topListingBarData} margin={{ top: 8, right: 12, left: -14, bottom: 4 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
-                      <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#94A3B8' }} />
-                      <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} />
-                      <Tooltip
-                        contentStyle={{
-                          backgroundColor: '#070B14',
-                          borderColor: 'rgba(255,255,255,0.15)',
-                          borderRadius: '12px',
-                          color: '#F8FAFC',
-                          fontSize: '12px',
-                        }}
-                      />
-                      <Legend wrapperStyle={{ fontSize: '11px' }} />
-                      <Bar dataKey="Views" fill={themeDef.defaultAccent} radius={[5, 5, 0, 0]} />
-                      <Bar dataKey="Saves" fill="#EC4899" radius={[5, 5, 0, 0]} />
-                      <Bar dataKey="Applicants" fill="#2DD4BF" radius={[5, 5, 0, 0]} />
-                    </BarChart>
-                  </ResponsiveContainer>
-                </div>
+                {topListingBarData.length === 0 ? (
+                  <div className="mt-3 h-64 w-full flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-300/80 text-xs text-slate-900/60 dark:border-white/15 dark:text-[#94A3B8]">
+                    <span>No listings submitted yet</span>
+                  </div>
+                ) : (
+                  <div className="mt-3 h-64 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <BarChart data={topListingBarData} margin={{ top: 8, right: 12, left: -14, bottom: 4 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.18)" />
+                        <XAxis dataKey="name" tick={{ fontSize: 10, fill: '#94A3B8' }} />
+                        <YAxis tick={{ fontSize: 11, fill: '#94A3B8' }} />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: '#070B14',
+                            borderColor: 'rgba(255,255,255,0.15)',
+                            borderRadius: '12px',
+                            color: '#F8FAFC',
+                            fontSize: '12px',
+                          }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                        <Bar dataKey="Views" fill={themeDef.defaultAccent} radius={[5, 5, 0, 0]} />
+                        {demoData && <Bar dataKey="Saves" fill="#EC4899" radius={[5, 5, 0, 0]} />}
+                        <Bar dataKey="Applicants" fill="#2DD4BF" radius={[5, 5, 0, 0]} />
+                      </BarChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
               </div>
             </div>
 
@@ -1290,67 +1440,83 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
         </section>
       )}
 
-      {/* TAB 4: MANAGED LISTINGS & VERIFICATION */}
+      {/* TAB 4: MANAGED LISTINGS & MODERATION STATUS */}
       {activeTab === 'listings' && (
         <section className="space-y-3">
           <h2 className="font-display text-lg font-bold text-[#0F172A] dark:text-[#F8FAFC]">
             Managed Opportunities
           </h2>
-          <div className="space-y-3">
-            {managedListings.map((opp) => (
-              <div
-                key={opp.id}
-                className="glass-surface flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white/85 p-4 dark:border-slate-800/90 dark:bg-slate-900/70"
-              >
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        play('cardOpen');
-                        onSelectOpportunity(opp.id);
-                      }}
-                      className="font-display text-base font-bold text-[#0F172A] dark:text-[#F8FAFC] hover:underline text-left"
-                    >
-                      {opp.title}
-                    </button>
-                    {opp.organiser.verified ? (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D9488] dark:text-[#2DD4BF]">
-                        <BadgeCheck className="w-4 h-4" />
-                        Verified
-                      </span>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#CA8A04] dark:text-[#FACC15]">
-                        <ShieldAlert className="w-4 h-4" />
-                        Verification Pending
-                      </span>
-                    )}
-                  </div>
-                  <div className="mt-1 text-xs text-slate-900/65 dark:text-[#94A3B8]">
-                    {opp.city} · {opp.category} ·{' '}
-                    <span className="font-mono-tabular">
-                      {opp.registeredCount}/{opp.totalSpots} registered
-                    </span>{' '}
-                    · <span className="font-mono-tabular">{opp.viewsCount} views</span>
-                  </div>
-                </div>
-
-                {!opp.organiser.verified && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      play('badge');
-                      onVerifyCustomOrganiser(opp.id);
-                    }}
-                    className="min-h-[40px] shrink-0 inline-flex items-center gap-1.5 rounded-xl bg-[#0D9488] px-3.5 text-xs font-semibold text-white"
+          {managedListings.length === 0 ? (
+            <div className="glass-surface rounded-2xl border border-dashed border-slate-300/80 p-8 text-center text-xs text-slate-900/65 dark:border-white/15 dark:text-[#94A3B8]">
+              You have not submitted any opportunities yet. Click &ldquo;{t(language, 'postOpportunity')}&rdquo; above to submit a listing for Admin approval.
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {managedListings.map((opp) => {
+                const modStatus = opp.status || 'pending';
+                return (
+                  <div
+                    key={opp.id}
+                    className="glass-surface flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-slate-200/90 bg-white/85 p-4 dark:border-slate-800/90 dark:bg-slate-900/70"
                   >
-                    <CheckCircle2 className="w-4 h-4" />
-                    <span>Complete Verification</span>
-                  </button>
-                )}
-              </div>
-            ))}
-          </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            play('cardOpen');
+                            onSelectOpportunity(opp.id);
+                          }}
+                          className="font-display text-base font-bold text-[#0F172A] dark:text-[#F8FAFC] hover:underline text-left"
+                        >
+                          {opp.title}
+                        </button>
+                        {modStatus === 'approved' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-xs font-semibold text-emerald-600 dark:text-emerald-300">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Approved
+                          </span>
+                        ) : modStatus === 'rejected' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-500/15 px-2.5 py-0.5 text-xs font-semibold text-rose-500">
+                            <X className="w-3.5 h-3.5" />
+                            Rejected
+                          </span>
+                        ) : modStatus === 'expired' ? (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-slate-500/15 px-2.5 py-0.5 text-xs font-semibold text-slate-500 dark:text-slate-300">
+                            <Clock className="w-3.5 h-3.5" />
+                            Expired
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#FACC15]/20 px-2.5 py-0.5 text-xs font-semibold text-[#CA8A04] dark:text-[#FACC15]">
+                            <ShieldAlert className="w-3.5 h-3.5" />
+                            Pending approval
+                          </span>
+                        )}
+                        {opp.verifiedSource && (
+                          <span className="inline-flex items-center gap-1 text-xs font-semibold text-[#0D9488] dark:text-[#2DD4BF]">
+                            <BadgeCheck className="w-4 h-4" />
+                            Verified source
+                          </span>
+                        )}
+                      </div>
+                      <div className="mt-1 text-xs text-slate-900/65 dark:text-[#94A3B8]">
+                        {opp.city} · {opp.category} ·{' '}
+                        <span className="font-mono-tabular">
+                          {opp.registeredCount}/{opp.totalSpots} registered
+                        </span>{' '}
+                        · <span className="font-mono-tabular">{opp.viewsCount} views</span>
+                      </div>
+                      {modStatus === 'rejected' && opp.rejectionReason && (
+                        <div className="mt-1.5 rounded-xl bg-rose-500/10 px-3 py-1.5 text-xs text-rose-500">
+                          <strong>Rejection reason:</strong> {opp.rejectionReason}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </section>
       )}
 

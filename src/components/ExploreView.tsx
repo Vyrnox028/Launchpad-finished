@@ -5,14 +5,13 @@ import {
   LayoutGrid,
   List,
   Map as MapIcon,
-  MapPin,
   Rocket,
   Search,
   SlidersHorizontal,
   Trash2,
   X,
 } from 'lucide-react';
-import { CITIES, EVENT_TYPES, INTEREST_CATEGORIES } from '../data/categories';
+import { EVENT_TYPES, INTEREST_CATEGORIES } from '../data/categories';
 import { useSound } from '../hooks/useSound';
 import { t } from '../i18n/translations';
 import { PAID_CATEGORY_LABELS, formatCurrencyAmount } from '../data/earningData';
@@ -22,8 +21,10 @@ import {
   DeadlineReminderLead,
   DifficultyLevel,
   EventType,
+  IndiaCity,
   InterestCategory,
   LanguageCode,
+  Opportunity,
   OpportunityMatch,
   PaidCategory,
   PaymentStatus,
@@ -32,12 +33,19 @@ import {
 import { isThisWeekend } from '../utils/matching';
 import { enrichOpportunity } from '../utils/opportunityEnrichment';
 import { CategoryIcon } from './CategoryIcon';
+import { IndiaLocationPicker } from './IndiaLocationPicker';
 import { MapView } from './MapView';
 import { OpportunityCard } from './OpportunityCard';
 
 interface ExploreViewProps {
   matches: OpportunityMatch[];
   defaultCity: string;
+  customCities?: IndiaCity[];
+  isAuthenticated?: boolean;
+  onRequireAuth?: () => void;
+  onRequestMissingCity?: (payload: { name: string; state: string; district: string }) => Promise<boolean> | boolean;
+  onOpenCityPage?: (cityName: string, state?: string) => void;
+  onReportListing?: (opp: Opportunity) => void;
   savedIds: string[];
   registeredIds: string[];
   compareIds: string[];
@@ -63,6 +71,12 @@ type ViewLayout = 'grid' | 'list' | 'map';
 export const ExploreView: React.FC<ExploreViewProps> = ({
   matches,
   defaultCity,
+  customCities = [],
+  isAuthenticated = true,
+  onRequireAuth,
+  onRequestMissingCity,
+  onOpenCityPage,
+  onReportListing,
   savedIds,
   registeredIds,
   compareIds,
@@ -121,7 +135,16 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     const q = search.trim().toLowerCase();
     const list = matches.filter((m) => {
       const o = enrichOpportunity(m.opportunity);
-      if (city !== 'All' && o.city !== city) return false;
+      if (city !== 'All') {
+        if (city.toLowerCase() === 'online') {
+          if (o.city.toLowerCase() !== 'online' && o.mode !== 'online') return false;
+        } else {
+          const cityL = city.toLowerCase();
+          if (o.city.toLowerCase() !== cityL && (o.district || '').toLowerCase() !== cityL) {
+            return false;
+          }
+        }
+      }
       if (selectedInterest !== 'All' && o.category !== selectedInterest) return false;
       if (selectedType !== 'All' && o.eventType !== selectedType) return false;
       if (freeOnly && !o.isFree) return false;
@@ -323,25 +346,35 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
-            <div className="relative">
-              <MapPin className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-[#2DD4BF]" />
-              <select
-                value={city}
-                onChange={(e) => {
-                  play('tap');
-                  setCity(e.target.value);
+            <div className="min-w-[240px] flex-1 sm:flex-initial">
+              <IndiaLocationPicker
+                value={city === 'All' ? 'Anywhere in India' : city}
+                selectedMode={
+                  city === 'All'
+                    ? 'anywhere'
+                    : city.toLowerCase() === 'online'
+                      ? 'online'
+                      : 'city'
+                }
+                allowAnywhere={true}
+                allowOnline={true}
+                compact={true}
+                placeholder={`Search India cities (your city: ${defaultCity})...`}
+                customCities={customCities}
+                isAuthenticated={isAuthenticated}
+                onRequireAuth={onRequireAuth}
+                onRequestMissingCity={onRequestMissingCity}
+                onPlayClick={() => play('tap')}
+                onSelect={(sel) => {
+                  setCity(
+                    sel.mode === 'anywhere'
+                      ? 'All'
+                      : sel.mode === 'online'
+                        ? 'Online'
+                        : sel.city || 'All'
+                  );
                 }}
-                aria-label="Filter by city"
-                className="min-h-[44px] rounded-xl border border-slate-900/15 bg-white pl-9 pr-8 text-xs font-semibold text-[#0F172A] focus:border-[#0EA5E9] focus:outline-none dark:border-slate-700/90 dark:bg-[#0F172A] dark:text-[#F8FAFC]"
-              >
-                <option value="All">All Cities</option>
-                <option value={defaultCity}>My City ({defaultCity})</option>
-                {CITIES.filter((c) => c.name !== defaultCity).map((c) => (
-                  <option key={c.name} value={c.name}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <select
@@ -815,6 +848,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         <MapView
           matches={filtered}
           selectedCity={city === 'All' ? 'All' : city}
+          customCities={customCities}
           onSelectOpportunity={onSelectOpportunity}
         />
       ) : (
@@ -845,6 +879,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 onSelect={onSelectOpportunity}
                 onToggleSave={onToggleSave}
                 onToggleCompare={onToggleCompare}
+                onOpenCityPage={onOpenCityPage}
+                onReportListing={onReportListing}
                 onToast={onToast}
               />
             ))}

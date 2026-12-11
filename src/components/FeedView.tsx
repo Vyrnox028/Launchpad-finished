@@ -44,9 +44,12 @@ import {
   DeadlineReminderLead,
   InterestCategory,
   LanguageCode,
+  Opportunity,
   OpportunityMatch,
   PerkId,
+  RegistrationRecord,
   UserProfile,
+  WalletTransaction,
 } from '../types/launchpad';
 import { formatDeadlineCountdown, isPostedToday, isThisWeekend } from '../utils/matching';
 import { CategoryIcon } from './CategoryIcon';
@@ -59,6 +62,8 @@ interface FeedViewProps {
   savedIds: string[];
   registeredIds: string[];
   compareIds: string[];
+  registrations?: RegistrationRecord[];
+  walletTransactions?: WalletTransaction[];
   collectionBoards?: CollectionBoard[];
   language: LanguageCode;
   reducedMotion: boolean;
@@ -83,6 +88,8 @@ interface FeedViewProps {
   onSetDeadlineReminder?: (oppId: string, lead: DeadlineReminderLead) => void;
   onClaimDailyChallenge?: (id: string) => void;
   onOpenLeaderboard?: () => void;
+  onOpenCityPage?: (cityName: string, state?: string) => void;
+  onReportListing?: (opp: Opportunity) => void;
   onToast?: (msg: string) => void;
 }
 
@@ -111,6 +118,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
   savedIds,
   registeredIds,
   compareIds,
+  registrations = [],
+  walletTransactions = [],
   collectionBoards = [],
   language,
   reducedMotion,
@@ -135,6 +144,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
   onSetDeadlineReminder,
   onClaimDailyChallenge,
   onOpenLeaderboard,
+  onOpenCityPage,
+  onReportListing,
   onToast,
 }) => {
   const { formatDate, themeDef } = useSettings();
@@ -192,17 +203,31 @@ export const FeedView: React.FC<FeedViewProps> = ({
   }, [matches, regSet, savedSet]);
 
   const weeklyActivityData = useMemo(() => {
-    const base = profile.points % 12;
-    return [
-      { day: 'Mon', Matches: 8 + (base % 4), Activity: 2 },
-      { day: 'Tue', Matches: 11 + (base % 3), Activity: 3 },
-      { day: 'Wed', Matches: 9 + (base % 5), Activity: 4 },
-      { day: 'Thu', Matches: 14, Activity: 3 + (savedIds.length % 3) },
-      { day: 'Fri', Matches: 16, Activity: 4 + (registeredIds.length % 4) },
-      { day: 'Sat', Matches: 19, Activity: 5 + (profile.streakDays % 3) },
-      { day: 'Sun', Matches: 15, Activity: 4 },
-    ];
-  }, [profile.points, profile.streakDays, savedIds.length, registeredIds.length]);
+    const days: { day: string; Registrations: number; PointsEvents: number }[] = [];
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date();
+      d.setDate(d.getDate() - i);
+      const key = d.toISOString().slice(0, 10);
+      const dayLabel = d.toLocaleDateString('en-US', { weekday: 'short' });
+      const regCount = registrations.filter(
+        (r) => (r.registeredAtISO || '').slice(0, 10) === key
+      ).length;
+      const txCount = walletTransactions.filter(
+        (w) => (w.timestampISO || '').slice(0, 10) === key
+      ).length;
+      days.push({
+        day: dayLabel,
+        Registrations: regCount,
+        PointsEvents: txCount,
+      });
+    }
+    return days;
+  }, [registrations, walletTransactions]);
+
+  const hasWeeklyActivity = useMemo(
+    () => weeklyActivityData.some((d) => d.Registrations > 0 || d.PointsEvents > 0),
+    [weeklyActivityData]
+  );
 
   const trendingInCity = useMemo(() => {
     const cityMatches = matches.filter(
@@ -504,55 +529,66 @@ export const FeedView: React.FC<FeedViewProps> = ({
           <div className="flex items-center justify-between mb-2">
             <div>
               <div className="font-display text-sm font-bold text-[#0F172A] dark:text-[#F8FAFC]">
-                Weekly Discovery Pulse
+                Weekly Activity Pulse
               </div>
               <div className="text-[11px] text-slate-900/60 dark:text-[#94A3B8]">
-                Top matches surfaced vs. actions taken
+                Registrations and point actions across the last 7 days
               </div>
             </div>
             <span className="rounded-lg bg-[#2DD4BF]/12 px-2 py-1 font-mono-tabular text-[11px] font-semibold text-[#0D9488] dark:text-[#2DD4BF]">
-              +24% this week
+              Last 7 days
             </span>
           </div>
 
-          <div className="h-44 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <AreaChart data={weeklyActivityData} margin={{ top: 8, right: 6, left: -24, bottom: 0 }}>
-                <defs>
-                  <linearGradient id="pulseFill" x1="0" y1="0" x2="0" y2="1">
-                    <stop offset="5%" stopColor={themeDef.defaultAccent} stopOpacity={0.45} />
-                    <stop offset="95%" stopColor={themeDef.defaultAccent} stopOpacity={0} />
-                  </linearGradient>
-                </defs>
-                <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
-                <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#94A3B8' }} />
-                <YAxis tick={{ fontSize: 10, fill: '#94A3B8' }} />
-                <Tooltip
-                  contentStyle={{
-                    backgroundColor: '#070B14',
-                    borderColor: 'rgba(255,255,255,0.15)',
-                    borderRadius: '10px',
-                    color: '#F8FAFC',
-                    fontSize: '11px',
-                  }}
-                />
-                <Area
-                  type="monotone"
-                  dataKey="Matches"
-                  stroke={themeDef.defaultAccent}
-                  strokeWidth={2}
-                  fill="url(#pulseFill)"
-                />
-                <Area
-                  type="monotone"
-                  dataKey="Activity"
-                  stroke="#2DD4BF"
-                  strokeWidth={2}
-                  fill="transparent"
-                />
-              </AreaChart>
-            </ResponsiveContainer>
-          </div>
+          {!hasWeeklyActivity ? (
+            <div className="h-44 w-full flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200/80 dark:border-white/10 text-xs text-slate-900/60 dark:text-[#94A3B8] text-center px-4">
+              <span>No activity recorded in the last 7 days yet</span>
+              <span className="text-[11px] opacity-75 mt-1">
+                Check in, register for events, or complete challenges to populate real history.
+              </span>
+            </div>
+          ) : (
+            <div className="h-44 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={weeklyActivityData} margin={{ top: 8, right: 6, left: -24, bottom: 0 }}>
+                  <defs>
+                    <linearGradient id="pulseFill" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor={themeDef.defaultAccent} stopOpacity={0.45} />
+                      <stop offset="95%" stopColor={themeDef.defaultAccent} stopOpacity={0} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="rgba(148,163,184,0.16)" />
+                  <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#94A3B8' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#94A3B8' }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#070B14',
+                      borderColor: 'rgba(255,255,255,0.15)',
+                      borderRadius: '10px',
+                      color: '#F8FAFC',
+                      fontSize: '11px',
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="PointsEvents"
+                    name="Points Actions"
+                    stroke={themeDef.defaultAccent}
+                    strokeWidth={2}
+                    fill="url(#pulseFill)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="Registrations"
+                    name="Registrations"
+                    stroke="#2DD4BF"
+                    strokeWidth={2}
+                    fill="transparent"
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          )}
         </div>
       </section>
 
@@ -1135,6 +1171,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     onSelect={onSelectOpportunity}
                     onToggleSave={onToggleSave}
                     onToggleCompare={onToggleCompare}
+                    onOpenCityPage={onOpenCityPage}
+                    onReportListing={onReportListing}
                     onToast={onToast}
                   />
                 </div>
@@ -1228,6 +1266,8 @@ export const FeedView: React.FC<FeedViewProps> = ({
                     onToggleSave={onToggleSave}
                     onToggleCompare={onToggleCompare}
                     onDismiss={onDismiss}
+                    onOpenCityPage={onOpenCityPage}
+                    onReportListing={onReportListing}
                     onToast={onToast}
                   />
                 ))}

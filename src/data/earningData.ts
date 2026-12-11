@@ -42,7 +42,7 @@ export const DEFAULT_ECONOMY_CONFIG: EconomyConfig = {
   pointsPerTenInr: 100,
   platformCommissionPct: 10,
   withdrawalSlaLabel: '3–5 business days',
-  totalPointsIssued: 148500,
+  totalPointsIssued: 0,
 };
 
 export const PAID_CATEGORY_LABELS: Record<PaidCategory, string> = {
@@ -55,9 +55,9 @@ export const PAID_CATEGORY_LABELS: Record<PaidCategory, string> = {
   'ambassador-stipend': 'Ambassador Stipends',
 };
 
-export const INITIAL_WITHDRAWAL_REQUESTS: WithdrawalRequest[] = [
+export const DEMO_WITHDRAWAL_REQUESTS: WithdrawalRequest[] = [
   {
-    id: 'wd-seed-1',
+    id: 'wd-demo-1',
     userId: 'usr-riya',
     userName: 'Riya Sharma',
     points: 5200,
@@ -69,7 +69,7 @@ export const INITIAL_WITHDRAWAL_REQUESTS: WithdrawalRequest[] = [
     reviewEtaLabel: '3–5 business days',
   },
   {
-    id: 'wd-seed-2',
+    id: 'wd-demo-2',
     userId: 'usr-kabir',
     userName: 'Kabir Mehta',
     points: 6000,
@@ -82,47 +82,15 @@ export const INITIAL_WITHDRAWAL_REQUESTS: WithdrawalRequest[] = [
   },
 ];
 
-export const INITIAL_FLAGGED_ACTIVITY: FlaggedActivityItem[] = [
-  {
-    id: 'flag-seed-1',
-    userId: 'usr-9182',
-    userName: 'Karan Malhotra',
-    deviceId: 'dev-a93f18c2',
-    reason: 'Duplicate device fingerprint across 2 referral accounts',
-    severity: 'high',
-    status: 'open',
-    flaggedAtISO: new Date(Date.now() - 6 * 3600 * 1000).toISOString(),
-  },
-  {
-    id: 'flag-seed-2',
-    userId: 'usr-7410',
-    userName: 'Devika S.',
-    deviceId: 'dev-55e210b9',
-    reason: 'Rapid mission completion velocity near 100 pts daily cap',
-    severity: 'medium',
-    status: 'open',
-    flaggedAtISO: new Date(Date.now() - 20 * 3600 * 1000).toISOString(),
-  },
-];
+export const DEMO_FLAGGED_ACTIVITY: FlaggedActivityItem[] = [];
 
-export const INITIAL_MENTOR_BOOKINGS: MentorBooking[] = [
-  {
-    id: 'book-seed-1',
-    opportunityId: 'opp-mentor-system-design',
-    title: '1:1 Portfolio & Product Architecture Review',
-    mentorName: 'Meera Krishnan (Staff Engineer)',
-    slotLabel: 'Sat, Dec 14 · 11:00 AM IST',
-    amountInr: 799,
-    status: 'confirmed',
-    bookedAtISO: new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString(),
-  },
-];
+export const DEMO_MENTOR_BOOKINGS: MentorBooking[] = [];
 
-export const INITIAL_ORGANISER_INVOICES: OrganiserInvoice[] = [
+export const DEMO_ORGANISER_INVOICES: OrganiserInvoice[] = [
   {
-    id: 'INV-LP-2026-101',
-    opportunityId: 'opp-gig-bug-fix',
-    opportunityTitle: 'React Table Accessibility Freelance Task',
+    id: 'INV-LP-DEMO-101',
+    opportunityId: 'opp-demo-1',
+    opportunityTitle: 'Demo Design Systems Sprint',
     budgetInr: 3500,
     commissionPct: 10,
     commissionInr: 350,
@@ -131,9 +99,9 @@ export const INITIAL_ORGANISER_INVOICES: OrganiserInvoice[] = [
     createdAtISO: new Date(Date.now() - 3 * 24 * 3600 * 1000).toISOString(),
   },
   {
-    id: 'INV-LP-2026-098',
-    opportunityId: 'opp-bounty-ui-kit',
-    opportunityTitle: 'Open Civic Component Accessibility Bounty',
+    id: 'INV-LP-DEMO-098',
+    opportunityId: 'opp-demo-2',
+    opportunityTitle: 'Demo Civic Accessibility Bounty',
     budgetInr: 12500,
     commissionPct: 10,
     commissionInr: 1250,
@@ -242,74 +210,7 @@ export const REWARD_STORE_ITEMS: RewardStoreItem[] = [
   },
 ];
 
-export const INITIAL_WALLET_TRANSACTIONS: WalletTransaction[] = [
-  {
-    id: 'tx-seed-1',
-    type: 'earn',
-    status: 'available',
-    category: 'profile',
-    title: 'Completed Profile Verification Bonus (One-Time)',
-    amountPoints: 100,
-    amountInr: 10,
-    timestampISO: new Date(Date.now() - 20 * 24 * 3600 * 1000).toISOString(),
-    meta: 'Profile completed',
-  },
-  {
-    id: 'tx-seed-2',
-    type: 'earn',
-    status: 'available',
-    category: 'attendance',
-    title: 'Event Attendance: Design Systems & Micro-Interactions Lab',
-    amountPoints: 50,
-    amountInr: 5,
-    timestampISO: new Date(Date.now() - 15 * 24 * 3600 * 1000).toISOString(),
-    meta: 'Verified attendance',
-  },
-  {
-    id: 'tx-seed-3',
-    type: 'earn',
-    status: 'available',
-    category: 'referral',
-    title: 'Referral Unlocked: Riya Sharma completed first opportunity',
-    amountPoints: 100,
-    amountInr: 10,
-    timestampISO: new Date(Date.now() - 4 * 24 * 3600 * 1000).toISOString(),
-    meta: 'Friend completed 1st event',
-  },
-  {
-    id: 'tx-seed-4',
-    type: 'earn',
-    status: 'pending',
-    category: 'referral',
-    title: 'Referral Pending: Kabir Mehta joined (awaits 1st completion)',
-    amountPoints: 100,
-    amountInr: 10,
-    timestampISO: new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString(),
-    meta: 'Pending first opportunity',
-  },
-  {
-    id: 'tx-seed-5',
-    type: 'earn',
-    status: 'available',
-    category: 'mission',
-    title: 'Daily Mission: Save 2 matching opportunities',
-    amountPoints: 20,
-    amountInr: 2,
-    timestampISO: new Date(Date.now() - 24 * 3600 * 1000).toISOString(),
-    meta: 'Mission quest',
-  },
-  {
-    id: 'tx-seed-6',
-    type: 'earn',
-    status: 'available',
-    category: 'streak',
-    title: 'Daily Login Check-In',
-    amountPoints: 5,
-    amountInr: 0.5,
-    timestampISO: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
-    meta: 'Daily check-in',
-  },
-];
+export const INITIAL_WALLET_TRANSACTIONS: WalletTransaction[] = [];
 
 export interface AmbassadorTierInfo {
   name: AmbassadorApplication['tier'];
@@ -327,7 +228,7 @@ export const AMBASSADOR_TIERS: AmbassadorTierInfo[] = [
     accent: '#22D3EE',
     perks: [
       'Official Campus Envoy verified badge on Profile & Portfolio',
-      '+75 Launch Points welcome bonus upon application',
+      '+50 Launch Points welcome bonus upon application',
       'Early access to city hackathon & workshop drops',
     ],
   },
@@ -358,9 +259,9 @@ export const AMBASSADOR_TIERS: AmbassadorTierInfo[] = [
 export const INITIAL_AMBASSADOR_APPLICATION: AmbassadorApplication = {
   status: 'not-applied',
   tier: 'Campus Envoy',
-  collegeOrOrg: 'RV College of Engineering',
+  collegeOrOrg: '',
   city: 'Bengaluru',
-  socialHandle: '@aarav_launches',
+  socialHandle: '',
   motivation: '',
 };
 
@@ -417,7 +318,40 @@ export const ORGANISER_PRICING_PLANS: OrganiserPricingPlan[] = [
   },
 ];
 
-export const INITIAL_ADMIN_REVENUE: AdminRevenueState = {
+export const EMPTY_ADMIN_REVENUE: AdminRevenueState = {
+  monthlySeries: [],
+  plans: [
+    {
+      id: 'free',
+      name: 'Free Starter',
+      tagline: 'Community & student clubs',
+      priceInr: 0,
+      features: ['Up to 3 listings/mo', 'Privacy-first QR passes', 'Standard verification queue'],
+      subscribers: 0,
+    },
+    {
+      id: 'pro',
+      name: 'Pro Organiser',
+      tagline: 'Growing collectives & accelerators',
+      priceInr: 1499,
+      features: ['Unlimited listings', '7-day analytics & exports', 'Priority verification & 2x boost'],
+      subscribers: 0,
+    },
+    {
+      id: 'institution',
+      name: 'Institution',
+      tagline: 'Universities & ecosystem partners',
+      priceInr: 6999,
+      features: ['Multi-team chapters', 'Sponsored challenges', 'Custom certificate branding'],
+      subscribers: 0,
+    },
+  ],
+  promotions: [],
+  payouts: [],
+  rewardsFulfillmentCostInr: 0,
+};
+
+export const DEMO_ADMIN_REVENUE: AdminRevenueState = {
   monthlySeries: [
     { month: 'Jul', subscriptions: 82000, promoted: 31000, verification: 14000, commission: 19000, total: 146000 },
     { month: 'Aug', subscriptions: 94000, promoted: 36500, verification: 16500, commission: 22400, total: 169400 },
@@ -454,7 +388,7 @@ export const INITIAL_ADMIN_REVENUE: AdminRevenueState = {
   ],
   promotions: [
     {
-      id: 'promo-1',
+      id: 'promo-demo-1',
       title: 'Aurora Builders AI Hackathon — Featured Banner',
       organiserName: 'Bengaluru Civic Tech Collective',
       kind: 'featured-listing',
@@ -463,7 +397,7 @@ export const INITIAL_ADMIN_REVENUE: AdminRevenueState = {
       status: 'approved',
     },
     {
-      id: 'promo-2',
+      id: 'promo-demo-2',
       title: 'Setu Fintech Design Sprint Challenge',
       organiserName: 'Setu Open Product Labs',
       kind: 'sponsored-challenge',
@@ -471,28 +405,10 @@ export const INITIAL_ADMIN_REVENUE: AdminRevenueState = {
       scheduledDate: '2026-12-18',
       status: 'pending',
     },
-    {
-      id: 'promo-3',
-      title: 'Urja Clean-Tech Research Boost',
-      organiserName: 'Urja Climate Lab',
-      kind: 'featured-listing',
-      priceInr: 3200,
-      scheduledDate: '2026-12-20',
-      status: 'pending',
-    },
-    {
-      id: 'promo-4',
-      title: 'Raga & Resonance National Audio Challenge',
-      organiserName: 'Raga & Resonance Lab',
-      kind: 'sponsored-challenge',
-      priceInr: 8500,
-      scheduledDate: '2026-12-22',
-      status: 'approved',
-    },
   ],
   payouts: [
     {
-      id: 'pay-1',
+      id: 'pay-demo-1',
       recipientName: 'Ananya Verma',
       recipientType: 'user',
       reason: 'Frontend Micro-App UI Bounty (#LP-BNT-04)',
@@ -501,40 +417,13 @@ export const INITIAL_ADMIN_REVENUE: AdminRevenueState = {
       requestedAtISO: new Date(Date.now() - 8 * 3600 * 1000).toISOString(),
     },
     {
-      id: 'pay-2',
+      id: 'pay-demo-2',
       recipientName: 'PixelCraft Guild India',
       recipientType: 'organiser',
       reason: 'Paid Workshop Ticket Settlement (Dec Batch)',
       amountInr: 18400,
-      status: 'pending',
+      status: 'approved',
       requestedAtISO: new Date(Date.now() - 18 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 'pay-3',
-      recipientName: 'Rohan Das',
-      recipientType: 'user',
-      reason: 'Accessibility Audit Micro-Gig Completion',
-      amountInr: 8000,
-      status: 'approved',
-      requestedAtISO: new Date(Date.now() - 2 * 24 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 'pay-4',
-      recipientName: 'Delhi Lens & Cut',
-      recipientType: 'organiser',
-      reason: 'Workshop Ticketing Payout (Nov Batch)',
-      amountInr: 14200,
-      status: 'approved',
-      requestedAtISO: new Date(Date.now() - 5 * 24 * 3600 * 1000).toISOString(),
-    },
-    {
-      id: 'pay-5',
-      recipientName: 'Karan Malhotra',
-      recipientType: 'user',
-      reason: 'Unverified Bounty Claim Duplicate',
-      amountInr: 5000,
-      status: 'rejected',
-      requestedAtISO: new Date(Date.now() - 4 * 24 * 3600 * 1000).toISOString(),
     },
   ],
   rewardsFulfillmentCostInr: 28450,

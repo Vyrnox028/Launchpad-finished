@@ -97,7 +97,7 @@ export const SavedView: React.FC<SavedViewProps> = ({
             Saved & Collections
           </h1>
           <p className="mt-1 text-sm text-slate-900/70 dark:text-[#94A3B8]">
-            Cached locally so your saved events stay accessible even offline.
+            Saved in your local workspace so your bookmarked events stay organized across reloads.
           </p>
         </div>
 
@@ -105,7 +105,7 @@ export const SavedView: React.FC<SavedViewProps> = ({
           {!isOnline && (
             <span className="inline-flex items-center gap-1.5 rounded-xl bg-amber-500/15 px-3 py-2 text-xs font-semibold text-amber-600 dark:text-amber-300">
               <WifiOff className="w-3.5 h-3.5" />
-              Offline cache active
+              Offline — changes will sync later
             </span>
           )}
 

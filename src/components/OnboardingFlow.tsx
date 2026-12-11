@@ -31,6 +31,8 @@ interface OnboardingFlowProps {
   initialProfile: UserProfile;
   language: LanguageCode;
   customCities?: IndiaCity[];
+  isAuthenticated?: boolean;
+  onRequireAuth?: () => void;
   onRequestMissingCity?: (payload: { name: string; state: string; district: string }) => Promise<boolean>;
   onComplete: (updated: UserProfile) => void;
   onBackToWelcome: () => void;
@@ -40,6 +42,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
   initialProfile,
   language,
   customCities = [],
+  isAuthenticated = true,
+  onRequireAuth,
   onRequestMissingCity,
   onComplete,
   onBackToWelcome,
@@ -137,7 +141,7 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
         cost,
       },
       onboardingComplete: true,
-      points: Math.max(initialProfile.points, 80),
+      points: initialProfile.points,
       unlockedBadges: Array.from(new Set([...initialProfile.unlockedBadges, 'first-liftoff'])),
     };
     window.setTimeout(() => {
@@ -489,6 +493,8 @@ export const OnboardingFlow: React.FC<OnboardingFlowProps> = ({
                       allowAnywhere={false}
                       allowOnline={true}
                       customCities={customCities}
+                      isAuthenticated={isAuthenticated}
+                      onRequireAuth={onRequireAuth}
                       onRequestMissingCity={onRequestMissingCity}
                       onPlayClick={() => play('tap')}
                       onSelect={(sel) => {

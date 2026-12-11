@@ -183,58 +183,9 @@ export const WalletPage: React.FC<WalletPageProps> = ({
 
   const handleWithdrawalSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setWdError('');
-
-    if (profile.accountFrozen) {
-      play('warning');
-      setWdError('Account activity is currently under Admin review. Withdrawals are paused.');
-      return;
-    }
-
-    const rate = checkRateLimit('wallet_withdrawal', 3, 60_000);
-    if (!rate.allowed) {
-      play('warning');
-      setWdError(`Too many withdrawal requests. Please wait ${rate.retryAfterSec}s before trying again.`);
-      return;
-    }
-
-    if (wdPoints < economyConfig.minWithdrawalPts) {
-      play('warning');
-      setWdError(
-        `Minimum withdrawal is ${economyConfig.minWithdrawalPts.toLocaleString()} points (${formatCurrencyAmount(
-          pointsToCurrencyInr(economyConfig.minWithdrawalPts, economyConfig.pointsPerTenInr),
-          currency
-        )}).`
-      );
-      return;
-    }
-
-    if (wdPoints > availablePoints) {
-      play('warning');
-      setWdError(`Insufficient available balance. You have ${availablePoints.toLocaleString()} pts available.`);
-      return;
-    }
-
-    const cleanDest = sanitizeText(wdDestination, 80);
-    if (wdMethod === 'UPI' && !isValidUpiHandle(cleanDest)) {
-      play('warning');
-      setWdError('Enter a valid UPI ID (for example: name@okicici or handle@upi).');
-      return;
-    }
-
-    if (wdMethod === 'Bank Transfer' && !isValidBankAccount(cleanDest)) {
-      play('warning');
-      setWdError('Enter a valid 9–18 digit bank account number.');
-      return;
-    }
-
-    play('success');
-    onRequestWithdrawal?.({
-      points: Math.round(wdPoints),
-      method: wdMethod,
-      destination: cleanDest,
-    });
-    setWdDestination('');
+    play('warning');
+    setWdError('Cash withdrawals are currently disabled by economy governance.');
+    onToast('Cash withdrawals are currently disabled.');
   };
 
   const getCategoryIcon = (cat: WalletTransaction['category']) => {
@@ -752,13 +703,11 @@ export const WalletPage: React.FC<WalletPageProps> = ({
             )}
 
             <button
-              type="submit"
-              disabled={availablePoints < economyConfig.minWithdrawalPts || profile.accountFrozen}
-              className="aurora-cta-bg min-h-[44px] w-full rounded-xl px-4 text-xs font-bold text-white shadow-md hover:brightness-110 transition disabled:opacity-45"
+              type="button"
+              disabled={true}
+              className="min-h-[44px] w-full rounded-xl bg-slate-800 px-4 text-xs font-bold text-slate-400 cursor-not-allowed border border-slate-700"
             >
-              {availablePoints < economyConfig.minWithdrawalPts
-                ? `Need ${(economyConfig.minWithdrawalPts - availablePoints).toLocaleString()} more pts to withdraw`
-                : `Submit Withdrawal Request (${economyConfig.withdrawalSlaLabel})`}
+              Cash withdrawals currently disabled by economy governance
             </button>
           </form>
 

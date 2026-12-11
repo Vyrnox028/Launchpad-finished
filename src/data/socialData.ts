@@ -11,141 +11,66 @@ import {
 export const INITIAL_COLLECTION_BOARDS: CollectionBoard[] = [
   {
     id: 'board-hackathons',
-    name: 'Hackathons 2027',
+    name: 'Hackathons & Sprints',
     description: 'High-priority product sprints & team-building jams',
     accent: '#7C3AED',
-    opportunityIds: ['opp-blr-ai-hack'],
-    createdAtISO: new Date(Date.now() - 5 * 86400 * 1000).toISOString(),
+    opportunityIds: [],
+    createdAtISO: new Date().toISOString(),
   },
   {
     id: 'board-weekend',
     name: 'Weekend Skill Builders',
     description: 'Short workshops to level up Figma & React craft',
     accent: '#0EA5E9',
-    opportunityIds: ['opp-blr-figma-systems'],
-    createdAtISO: new Date(Date.now() - 2 * 86400 * 1000).toISOString(),
+    opportunityIds: [],
+    createdAtISO: new Date().toISOString(),
   },
 ];
 
 export const INITIAL_COMMUNITIES: CommunityGroup[] = [
   {
     id: 'comm-blr-builders',
-    name: 'Bengaluru Indie Builders & AI Makers',
+    name: 'India Indie Builders & AI Makers',
     category: 'Tech',
     description: 'Weekly build sprints, open-source demos, and hackathon teammate matching without spam.',
-    memberCount: 1420,
-    joined: true,
-    pinnedAnnouncement: 'Demo Day signups close Friday 6 PM. Keep pitches under 3 minutes with live prototypes!',
-    posts: [
-      {
-        id: 'post-1',
-        author: 'Riya Sharma',
-        role: 'Design Systems Lead',
-        content: 'Looking for 1 React/TypeScript teammate for Aurora Builders AI Hackathon this Saturday. Have Figma prototype ready!',
-        timestampLabel: '2h ago',
-        likes: 18,
-      },
-      {
-        id: 'post-2',
-        author: 'Kabir Mehta',
-        role: 'ML Engineer',
-        content: 'Shared a quick starter repo on structured JSON prompting for newcomers joining the beginner track.',
-        timestampLabel: '5h ago',
-        likes: 27,
-      },
-    ],
+    memberCount: 0,
+    joined: false,
+    pinnedAnnouncement: 'Share active build logs and team requests.',
+    posts: [],
   },
   {
     id: 'comm-design-craft',
     name: 'Interaction & Motion Design Guild',
     category: 'Design',
     description: 'Portfolio critiques, Figma variable clinics, and accessibility-first UI craft across India.',
-    memberCount: 890,
+    memberCount: 0,
     joined: false,
-    pinnedAnnouncement: 'Share your micro-interaction experiments in the Sunday critique thread for peer feedback.',
-    posts: [
-      {
-        id: 'post-3',
-        author: 'Meera Nair',
-        role: 'Product Designer',
-        content: 'Just wrapped the Koramangala Design Systems pre-read—spring curves make mobile sheets feel twice as responsive.',
-        timestampLabel: '1d ago',
-        likes: 34,
-      },
-    ],
+    pinnedAnnouncement: 'Share your micro-interaction experiments for peer feedback.',
+    posts: [],
   },
   {
     id: 'comm-civic-volunteers',
     name: 'Civic Impact & Urban Sustainability',
     category: 'Volunteering',
     description: 'Coordinate weekend tree-mapping, lake cleanups, and youth STEM mentoring sessions.',
-    memberCount: 1150,
+    memberCount: 0,
     joined: false,
-    pinnedAnnouncement: 'All weekend volunteering drives provide verified community hour certificates automatically.',
-    posts: [
-      {
-        id: 'post-4',
-        author: 'Vikram Rao',
-        role: 'City Coordinator',
-        content: '42 volunteers already confirmed for Sunday morning biodiversity walk. Gloves and hydration provided!',
-        timestampLabel: '6h ago',
-        likes: 41,
-      },
-    ],
+    pinnedAnnouncement: 'Track weekend volunteering drives in your city.',
+    posts: [],
   },
   {
     id: 'comm-sound-makers',
     name: 'Indie Sound, Synths & Creators',
     category: 'Music',
     description: 'Electronic jams, field recording walks, and live Web Audio / DAW synthesis tips.',
-    memberCount: 530,
+    memberCount: 0,
     joined: false,
-    pinnedAnnouncement: 'Open listening circle in Bandra Loft welcomes first-time live performers.',
-    posts: [
-      {
-        id: 'post-5',
-        author: 'Zoya Khan',
-        role: 'Sound Designer',
-        content: 'Anyone bringing pocket synths or iPad rigs to the Friday beatmaking jam?',
-        timestampLabel: '12h ago',
-        likes: 15,
-      },
-    ],
+    pinnedAnnouncement: 'Connect with local producers and audio engineers.',
+    posts: [],
   },
 ];
 
-export const INITIAL_INBOX_THREADS: InboxThread[] = [
-  {
-    id: 'thread-1',
-    organiserId: 'org-indie-blr',
-    organiserName: 'Bengaluru Civic Tech Collective',
-    opportunityTitle: 'Aurora Builders AI Hackathon',
-    unreadCount: 1,
-    messages: [
-      {
-        id: 'm-1',
-        sender: 'organiser',
-        text: 'Welcome to Launchpad! Feel free to ask anything about team formation, beginner tracks, or hardware credits before Saturday.',
-        timestampISO: new Date(Date.now() - 3 * 3600 * 1000).toISOString(),
-      },
-    ],
-  },
-  {
-    id: 'thread-2',
-    organiserId: 'org-craft-guild',
-    organiserName: 'PixelCraft Guild India',
-    opportunityTitle: 'Design Systems & Micro-Interactions Lab',
-    unreadCount: 0,
-    messages: [
-      {
-        id: 'm-2',
-        sender: 'organiser',
-        text: 'Starter Figma library link will be unlocked 24 hours before the session. Only your chosen display name is visible on check-in.',
-        timestampISO: new Date(Date.now() - 26 * 3600 * 1000).toISOString(),
-      },
-    ],
-  },
-];
+export const INITIAL_INBOX_THREADS: InboxThread[] = [];
 
 export const INITIAL_CHALLENGES: ChallengeItem[] = [
   {
@@ -153,7 +78,7 @@ export const INITIAL_CHALLENGES: ChallengeItem[] = [
     title: 'Weekend Scout',
     description: 'Save 3 verified opportunities to your collections',
     rewardPoints: 35,
-    progress: 1,
+    progress: 0,
     target: 3,
     claimed: false,
   },
@@ -244,6 +169,7 @@ export function getDailyChallengesForDate(dateKey: string): DailyChallengeItem[]
 }
 
 export interface LeaderboardMember {
+  uid?: string;
   rank: number;
   name: string;
   city: string;
@@ -256,7 +182,7 @@ export interface LeaderboardMember {
   isCurrentUser?: boolean;
 }
 
-export const MOCK_LEADERBOARD: LeaderboardMember[] = [
+export const DEMO_LEADERBOARD: LeaderboardMember[] = [
   { rank: 1, name: 'Ananya Verma', city: 'Bengaluru', college: 'RV College of Engineering', topInterest: 'Tech', points: 640, streakDays: 19, badgesCount: 5, questsCompleted: 5 },
   { rank: 2, name: 'Devansh Kulkarni', city: 'Pune', college: 'BITS Pilani', topInterest: 'Design', points: 525, streakDays: 14, badgesCount: 5, questsCompleted: 4 },
   { rank: 3, name: 'Niharika Sen', city: 'Mumbai', college: 'IIT Bombay', topInterest: 'Entrepreneurship', points: 460, streakDays: 11, badgesCount: 4, questsCompleted: 4 },
@@ -267,17 +193,13 @@ export const MOCK_LEADERBOARD: LeaderboardMember[] = [
   { rank: 8, name: 'Meera Nair', city: 'Bengaluru', college: 'PES University', topInterest: 'Design', points: 255, streakDays: 5, badgesCount: 3, questsCompleted: 2 },
   { rank: 9, name: 'Pranav Hegde', city: 'Bengaluru', college: 'RV College of Engineering', topInterest: 'Entrepreneurship', points: 230, streakDays: 6, badgesCount: 3, questsCompleted: 2 },
   { rank: 10, name: 'Isha Shetty', city: 'Bengaluru', college: 'RV College of Engineering', topInterest: 'Design', points: 205, streakDays: 4, badgesCount: 2, questsCompleted: 2 },
-  { rank: 11, name: 'Karan Malhotra', city: 'Bengaluru', college: 'BMS College of Engineering', topInterest: 'Tech', points: 185, streakDays: 3, badgesCount: 2, questsCompleted: 1 },
-  { rank: 12, name: 'Sneha Reddy', city: 'Hyderabad', college: 'IIIT Hyderabad', topInterest: 'Science', points: 150, streakDays: 3, badgesCount: 2, questsCompleted: 1 },
-  { rank: 13, name: 'Arjun Joshi', city: 'Bengaluru', college: 'RV College of Engineering', topInterest: 'Tech', points: 130, streakDays: 2, badgesCount: 2, questsCompleted: 1 },
-  { rank: 14, name: 'Zoya Khan', city: 'Mumbai', college: 'IIT Bombay', topInterest: 'Music', points: 115, streakDays: 2, badgesCount: 1, questsCompleted: 1 },
 ];
 
-export const INITIAL_ORGANISER_APPLICANTS: OrganiserApplicant[] = [
+export const DEMO_ORGANISER_APPLICANTS: OrganiserApplicant[] = [
   {
-    id: 'app-1',
-    opportunityId: 'opp-blr-ai-hack',
-    opportunityTitle: 'Aurora Builders AI Hackathon',
+    id: 'app-demo-1',
+    opportunityId: 'opp-demo-1',
+    opportunityTitle: 'Demo Builders Sprint',
     name: 'Ananya Verma',
     email: 'ananya.v@example.com',
     phone: null,
@@ -285,80 +207,23 @@ export const INITIAL_ORGANISER_APPLICANTS: OrganiserApplicant[] = [
     skills: ['React', 'TypeScript', 'Prompt Engineering'],
     status: 'accepted',
     checkedIn: true,
-    ticketCode: 'LP-AIH-101',
+    ticketCode: 'LP-DEMO-101',
     appliedAtISO: new Date(Date.now() - 36 * 3600 * 1000).toISOString(),
     priorityBoosted: true,
   },
   {
-    id: 'app-2',
-    opportunityId: 'opp-blr-ai-hack',
-    opportunityTitle: 'Aurora Builders AI Hackathon',
+    id: 'app-demo-2',
+    opportunityId: 'opp-demo-1',
+    opportunityTitle: 'Demo Builders Sprint',
     name: 'Kabir Mehta',
     email: null,
     phone: '+91 98450 11223',
     city: 'Bengaluru',
     skills: ['Python', 'Machine Learning'],
-    status: 'accepted',
+    status: 'pending',
     checkedIn: false,
-    ticketCode: 'LP-AIH-102',
+    ticketCode: 'LP-DEMO-102',
     appliedAtISO: new Date(Date.now() - 28 * 3600 * 1000).toISOString(),
-  },
-  {
-    id: 'app-3',
-    opportunityId: 'opp-blr-figma-systems',
-    opportunityTitle: 'Design Systems & Micro-Interactions Lab',
-    name: 'Meera Nair',
-    email: 'meera.design@example.com',
-    phone: null,
-    city: 'Bengaluru',
-    skills: ['Figma', 'UI/UX Design', 'Motion Graphics'],
-    status: 'pending',
-    checkedIn: false,
-    ticketCode: 'LP-FIG-205',
-    appliedAtISO: new Date(Date.now() - 18 * 3600 * 1000).toISOString(),
-    priorityBoosted: true,
-  },
-  {
-    id: 'app-4',
-    opportunityId: 'opp-blr-ai-hack',
-    opportunityTitle: 'Aurora Builders AI Hackathon',
-    name: 'Rohan Das',
-    email: null,
-    phone: null,
-    city: 'Hyderabad',
-    skills: ['React', 'Data Analysis'],
-    status: 'pending',
-    checkedIn: false,
-    ticketCode: 'LP-AIH-104',
-    appliedAtISO: new Date(Date.now() - 12 * 3600 * 1000).toISOString(),
-  },
-  {
-    id: 'app-5',
-    opportunityId: 'opp-del-founder-pitch',
-    opportunityTitle: 'Zero-to-One Seed Pitch Arena',
-    name: 'Tara Bhatia',
-    email: 'tara.b@example.com',
-    phone: null,
-    city: 'Delhi NCR',
-    skills: ['Pitching', 'Product Strategy'],
-    status: 'accepted',
-    checkedIn: true,
-    ticketCode: 'LP-PIT-308',
-    appliedAtISO: new Date(Date.now() - 48 * 3600 * 1000).toISOString(),
-  },
-  {
-    id: 'app-6',
-    opportunityId: 'opp-blr-figma-systems',
-    opportunityTitle: 'Design Systems & Micro-Interactions Lab',
-    name: 'Karan Malhotra',
-    email: null,
-    phone: null,
-    city: 'Bengaluru',
-    skills: ['Figma'],
-    status: 'rejected',
-    checkedIn: false,
-    ticketCode: 'LP-FIG-209',
-    appliedAtISO: new Date(Date.now() - 40 * 3600 * 1000).toISOString(),
   },
 ];
 

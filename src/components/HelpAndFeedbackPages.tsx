@@ -492,12 +492,12 @@ export const LegalPage: React.FC<LegalPageProps> = ({
               <Cookie className="w-5 h-5 text-[#EC4899]" /> Cookie & Local Storage Notice
             </h2>
             <p>
-              Launchpad uses essential cookies and browser storage (`localStorage` / IndexedDB service-worker cache) strictly for:
+              Launchpad uses essential cookies and browser storage (`localStorage`) strictly for:
             </p>
             <ul className="list-disc pl-5 space-y-1.5 text-xs sm:text-sm">
               <li>Preserving your Firebase authentication session and theme/sound accessibility settings.</li>
               <li>Storing a random device fingerprint ID solely for duplicate-referral anti-abuse protection.</li>
-              <li>Caching core application assets so Launchpad opens cleanly offline as an installed PWA.</li>
+              <li>Remembering your saved preferences and draft filters across reloads.</li>
             </ul>
           </>
         )}
