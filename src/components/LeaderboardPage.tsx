@@ -32,6 +32,7 @@ interface LeaderboardPageProps {
   onClaimDailyChallenge: (dailyId: string) => void;
   onUpdateCollege: (college: string) => void;
   onClaimDailyCheckIn?: () => void;
+  demoData?: boolean;
 }
 
 type LeaderboardScope = 'global' | 'city' | 'college';
@@ -50,6 +51,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
   onClaimDailyChallenge,
   onUpdateCollege,
   onClaimDailyCheckIn,
+  demoData = false,
 }) => {
   const { play } = useSound();
   const [scopeTab, setScopeTab] = useState<LeaderboardScope>('global');
@@ -84,7 +86,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
       isCurrentUser: true,
     };
 
-    const allWithYou = [...MOCK_LEADERBOARD, you];
+    const allWithYou = demoData ? [...MOCK_LEADERBOARD, you] : [you];
 
     const filtered = allWithYou.filter((row) => {
       if (scopeTab === 'city') {
@@ -103,7 +105,7 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
     );
 
     return sorted.map((entry, idx) => ({ ...entry, rank: idx + 1 }));
-  }, [profile, userCollege, completedQuestsCount, scopeTab, leaderboardMode]);
+  }, [profile, userCollege, completedQuestsCount, scopeTab, leaderboardMode, demoData]);
 
   const topTenRows = useMemo(() => scopedRows.slice(0, 10), [scopedRows]);
   const yourRow = scopedRows.find((r) => r.isCurrentUser);
@@ -120,6 +122,11 @@ export const LeaderboardPage: React.FC<LeaderboardPageProps> = ({
 
   return (
     <div className="space-y-6 pb-10">
+      {demoData && (
+        <div className="sticky top-0 z-50 bg-amber-500 text-slate-950 px-6 py-2.5 font-mono text-xs font-bold flex items-center justify-between shadow-lg rounded-2xl">
+          <span>DEMO DATA ACTIVE — SIMULATED LEADERBOARD</span>
+        </div>
+      )}
       {/* Header Banner */}
       <div className="glass-surface rounded-3xl border border-slate-200/90 bg-white/85 p-5 sm:p-6 dark:border-slate-800/90 dark:bg-slate-900/75 flex flex-wrap items-center justify-between gap-4">
         <div>

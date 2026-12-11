@@ -91,6 +91,8 @@ import {
   batchImportIndiaCitiesToFirestore,
   createOpportunityInFirestore,
   fetchApprovedOpportunities,
+  fetchEconomyConfigFromFirestore,
+  fetchRealAdminRevenueData,
   fetchRealAdminStats,
   moderateOpportunityInFirestore,
   saveEconomyConfigToFirestore,
@@ -233,6 +235,20 @@ function AppShell({
   const [selectedCertificateReg, setSelectedCertificateReg] = useState<RegistrationRecord | null>(null);
   const [sharedPortfolioUser, setSharedPortfolioUser] = useState<string | null>(null);
   const [streakPopoverOpen, setStreakPopoverOpen] = useState(false);
+  const [adminDemoData, setAdminDemoData] = useState(false);
+
+  useEffect(() => {
+    void fetchEconomyConfigFromFirestore()
+      .then((cfg) => {
+        setState((prev) => ({ ...prev, economyConfig: cfg }));
+      })
+      .catch(() => {});
+    void fetchRealAdminRevenueData()
+      .then((rev) => {
+        setState((prev) => ({ ...prev, adminRevenue: rev }));
+      })
+      .catch(() => {});
+  }, [setState]);
 
   const gChordTimerRef = useRef<number | null>(null);
   const gChordActiveRef = useRef(false);
@@ -2883,9 +2899,10 @@ function AppShell({
                     organiserPlanTier={state.organiserPlanTier || 'free'}
                     currency={state.currency || 'INR'}
                     commissionPct={(state.economyConfig || DEFAULT_ECONOMY_CONFIG).platformCommissionPct}
-                    organiserInvoices={state.organiserInvoices || INITIAL_ORGANISER_INVOICES}
+                    organiserInvoices={adminDemoData ? INITIAL_ORGANISER_INVOICES : (state.organiserInvoices || [])}
                     applicants={state.organiserApplicants || INITIAL_ORGANISER_APPLICANTS}
                     savedCount={state.savedIds.length}
+                    demoData={adminDemoData}
                     onUnlockPro={handleUnlockOrganiserPro}
                     onUpgradePlan={handleUpgradeOrganiserPlan}
                     onChangeCurrency={handleChangeCurrency}
@@ -3082,6 +3099,7 @@ function AppShell({
                     profile={state.profile}
                     challenges={state.challenges}
                     dailyChallenges={state.dailyChallenges || []}
+                    demoData={adminDemoData}
                     onClaimChallenge={handleClaimChallenge}
                     onClaimDailyChallenge={handleClaimDailyChallenge}
                     onUpdateCollege={(college) => {
@@ -3207,12 +3225,14 @@ function AppShell({
                     authUserEmail={firebaseUser?.email || null}
                     isDemoMode={Boolean(state.demoMode || !firebaseUser)}
                     opportunities={allOpportunities}
-                    adminRevenue={state.adminRevenue || INITIAL_ADMIN_REVENUE}
+                    adminRevenue={adminDemoData ? INITIAL_ADMIN_REVENUE : (state.adminRevenue || { monthlySeries: [], plans: [], promotions: [], payouts: [], rewardsFulfillmentCostInr: 0 })}
                     economyConfig={state.economyConfig || DEFAULT_ECONOMY_CONFIG}
                     withdrawalRequests={state.withdrawalRequests || INITIAL_WITHDRAWAL_REQUESTS}
                     flaggedActivities={state.flaggedActivities || INITIAL_FLAGGED_ACTIVITY}
                     abuseReports={state.abuseReports || []}
                     currency={state.currency || 'INR'}
+                    demoData={adminDemoData}
+                    onToggleDemoData={setAdminDemoData}
                     onChangeCurrency={handleChangeCurrency}
                     onUpdateAdminPlan={handleUpdateAdminPlan}
                     onUpdateAdminPromotion={handleUpdateAdminPromotion}

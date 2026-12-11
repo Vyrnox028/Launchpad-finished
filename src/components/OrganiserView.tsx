@@ -79,6 +79,7 @@ interface OrganiserViewProps {
   onVerifyCustomOrganiser: (oppId: string) => void;
   onSelectOpportunity: (id: string) => void;
   onToast?: (msg: string) => void;
+  demoData?: boolean;
 }
 
 type OrganiserTab = 'analytics' | 'applicants' | 'checkin' | 'listings' | 'earnings' | 'pricing';
@@ -104,6 +105,7 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
   onVerifyCustomOrganiser,
   onSelectOpportunity,
   onToast,
+  demoData = false,
 }) => {
   const { themeDef } = useSettings();
   const { play } = useSound();
@@ -393,6 +395,11 @@ export const OrganiserView: React.FC<OrganiserViewProps> = ({
 
   return (
     <div className="space-y-7 pb-10">
+      {demoData && (
+        <div className="sticky top-0 z-50 bg-amber-500 text-slate-950 px-6 py-2.5 font-mono text-xs font-bold flex items-center justify-between shadow-lg rounded-2xl">
+          <span>DEMO DATA ACTIVE — SIMULATED INVOICES & STATS</span>
+        </div>
+      )}
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>

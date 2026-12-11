@@ -1125,3 +1125,104 @@ export async function fetchInvoicesFromFirestore(
     handleFirestoreError(error, OperationType.LIST, 'invoices');
   }
 }
+
+export async function fetchEconomyConfigFromFirestore(): Promise<EconomyConfig> {
+  try {
+    const snap = await getDoc(doc(db, 'config', 'economy'));
+    if (snap.exists()) {
+      const d = snap.data();
+      return {
+        dailyLoginPts: Number(d.dailyLoginPts ?? DEFAULT_ECONOMY_CONFIG.dailyLoginPts),
+        missionMinPts: Number(d.missionMinPts ?? DEFAULT_ECONOMY_CONFIG.missionMinPts),
+        missionMaxPts: Number(d.missionMaxPts ?? DEFAULT_ECONOMY_CONFIG.missionMaxPts),
+        eventAttendancePts: Number(d.eventAttendancePts ?? DEFAULT_ECONOMY_CONFIG.eventAttendancePts),
+        profileCompletedPts: Number(d.profileCompletedPts ?? DEFAULT_ECONOMY_CONFIG.profileCompletedPts),
+        referralBonusPts: Number(d.referralBonusPts ?? DEFAULT_ECONOMY_CONFIG.referralBonusPts),
+        dailyActivityCapPts: Number(d.dailyActivityCapPts ?? DEFAULT_ECONOMY_CONFIG.dailyActivityCapPts),
+        monthlyActivityCapPts: Number(d.monthlyActivityCapPts ?? DEFAULT_ECONOMY_CONFIG.monthlyActivityCapPts),
+        minWithdrawalPts: Number(d.minWithdrawalPts ?? DEFAULT_ECONOMY_CONFIG.minWithdrawalPts),
+        pointsPerTenInr: Number(d.pointsPerTenInr ?? DEFAULT_ECONOMY_CONFIG.pointsPerTenInr),
+        platformCommissionPct: Number(d.platformCommissionPct ?? DEFAULT_ECONOMY_CONFIG.platformCommissionPct),
+        totalPointsIssued: Number(d.totalPointsIssued ?? DEFAULT_ECONOMY_CONFIG.totalPointsIssued),
+        withdrawalSlaLabel: String(d.withdrawalSlaLabel ?? DEFAULT_ECONOMY_CONFIG.withdrawalSlaLabel),
+      };
+    }
+    return DEFAULT_ECONOMY_CONFIG;
+  } catch (error) {
+    return DEFAULT_ECONOMY_CONFIG;
+  }
+}
+
+export async function fetchRealAdminRevenueData(): Promise<AdminRevenueState> {
+  try {
+    const invoicesSnap = await getDocs(query(collection(db, 'invoices'), limit(200)));
+    const withdrawalsSnap = await getDocs(query(collection(db, 'withdrawals'), limit(100)));
+    const promosSnap = await getDocs(query(collection(db, 'promotions'), limit(50)));
+
+    const invoices = invoicesSnap.docs.map((d) => d.data());
+    const withdrawals = withdrawalsSnap.docs.map((d) => d.data());
+
+    const monthlyMap: Record<string, AdminMonthlyRevenuePoint> = {};
+
+    invoices.forEach((inv) => {
+      const iso = timestampToIso(inv.createdAt);
+      const mLabel = new Date(iso).toLocaleString('en-US', { month: 'short' });
+      if (!monthlyMap[mLabel]) {
+        monthlyMap[mLabel] = { month: mLabel, subscriptions: 0, promoted: 0, verification: 0, commission: 0, total: 0 };
+      }
+      const comm = Number(inv.commissionInr || 0);
+      monthlyMap[mLabel].commission += comm;
+      monthlyMap[mLabel].total += comm + Number(inv.budgetInr || 0);
+    });
+
+    const monthlySeries = Object.values(monthlyMap);
+
+    const payouts: AdminPayoutItem[] = withdrawals.map((w) => ({
+      id: String(w.id || ''),
+      recipientName: String(w.userName || 'Member'),
+      recipientType: 'user',
+      reason: `Point redemption (${w.points || 0} pts)`,
+      amountInr: Number(w.amountInr || 0),
+      status: (w.status as 'pending' | 'approved' | 'rejected') || 'pending',
+      requestedAtISO: timestampToIso(w.createdAt),
+    }));
+
+    const promotions: AdminPromotionItem[] = promosSnap.docs.map((d) => {
+      const data = d.data();
+      return {
+        id: d.id,
+        kind: data.kind === 'sponsored-challenge' ? 'sponsored-challenge' : 'featured-listing',
+        title: String(data.title || 'Untitled Promotion'),
+        organiserName: String(data.organiserName || 'Organiser'),
+        priceInr: Number(data.priceInr || 499),
+        status: (data.status as 'pending' | 'approved' | 'rejected') || 'pending',
+        scheduledDate: String(data.scheduledDate || new Date().toISOString().slice(0, 10)),
+      };
+    });
+
+    return {
+      monthlySeries,
+      plans: [
+        { id: 'free', name: 'Free Starter', tagline: 'Community & student clubs', priceInr: 0, features: ['Up to 3 listings/mo', 'Privacy QR passes'], subscribers: 0 },
+        { id: 'pro', name: 'Pro Organiser', tagline: 'For active chapters & scaling series', priceInr: 1499, features: ['Unlimited listings', '7-day analytics', 'Verified organiser badge'], subscribers: 0 },
+        { id: 'institution', name: 'Institution & Campus', tagline: 'For universities & incubators', priceInr: 6999, features: ['Multi-chapter seats', 'Custom certificate branding'], subscribers: 0 },
+      ],
+      promotions,
+      payouts,
+      rewardsFulfillmentCostInr: 0,
+    };
+  } catch (error) {
+    return {
+      monthlySeries: [],
+      plans: [
+        { id: 'free', name: 'Free Starter', tagline: 'Community & student clubs', priceInr: 0, features: ['Up to 3 listings/mo'], subscribers: 0 },
+        { id: 'pro', name: 'Pro Organiser', tagline: 'For active chapters', priceInr: 1499, features: ['Unlimited listings'], subscribers: 0 },
+        { id: 'institution', name: 'Institution', tagline: 'For universities', priceInr: 6999, features: ['Multi-chapter seats'], subscribers: 0 },
+      ],
+      promotions: [],
+      payouts: [],
+      rewardsFulfillmentCostInr: 0,
+    };
+  }
+}
+

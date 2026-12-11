@@ -86,6 +86,8 @@ interface AdminPortalPageProps {
   onBroadcastAnnouncement: (title: string, body: string) => void;
   onToast: (msg: string) => void;
   onExit: () => void;
+  demoData: boolean;
+  onToggleDemoData: (enabled: boolean) => void;
 }
 
 export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
@@ -112,6 +114,8 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
   onBroadcastAnnouncement,
   onToast,
   onExit,
+  demoData,
+  onToggleDemoData,
 }) => {
   const { play } = useSound();
   const isAdmin = profile.role === 'admin';
@@ -276,6 +280,21 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
 
   return (
     <div className="min-h-screen bg-[#070B1A] text-slate-100 flex flex-col">
+      {demoData && (
+        <div className="sticky top-0 z-50 bg-amber-500 text-slate-950 px-6 py-2.5 font-mono text-xs font-bold flex items-center justify-between shadow-lg">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="w-4 h-4" />
+            <span>DEMO DATA ACTIVE — SIMULATED METRICS & PREVIEWS</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onToggleDemoData(false)}
+            className="rounded bg-slate-950 px-3 py-1 text-white hover:bg-slate-900 transition text-[11px]"
+          >
+            Turn Off Demo Data
+          </button>
+        </div>
+      )}
       {/* Top Header */}
       <header className="border-b border-white/10 bg-slate-900/80 backdrop-blur-md px-6 py-4 flex flex-wrap items-center justify-between gap-3">
         <div className="flex items-center gap-3">
@@ -1419,6 +1438,35 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
         {tab === 'controls' && (
           <div className="space-y-6">
             <h2 className="font-display text-lg font-bold">Advanced Platform Controls & Feature Flags</h2>
+
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-6 space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-display text-base font-bold text-amber-300">
+                    Demo Data Toggle (Off by default)
+                  </h3>
+                  <p className="text-xs text-amber-200/80">
+                    When ON, display simulated figures across Admin Revenue, Organiser Studio and Leaderboards. Never mixes real and demo numbers.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    play(!demoData ? 'toggleOn' : 'toggleOff');
+                    onToggleDemoData(!demoData);
+                    logAction(`Toggled Demo Data: ${!demoData ? 'ON' : 'OFF'}`);
+                    onToast(`Demo Data is now ${!demoData ? 'ACTIVE' : 'OFF'}`);
+                  }}
+                  className={`min-h-[40px] px-5 rounded-xl font-bold text-xs transition ${
+                    demoData
+                      ? 'bg-amber-500 text-slate-950'
+                      : 'bg-white/10 text-white hover:bg-white/20'
+                  }`}
+                >
+                  {demoData ? 'Demo Data ON' : 'Demo Data OFF'}
+                </button>
+              </div>
+            </div>
 
             <div className="rounded-2xl border border-rose-500/30 bg-rose-500/10 p-6 space-y-4">
               <div className="flex items-center justify-between">
