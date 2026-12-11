@@ -19,7 +19,12 @@ import { User as FirebaseUser } from 'firebase/auth';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AbuseReport,
+  AdminMonthlyRevenuePoint,
+  AdminPayoutItem,
+  AdminPlanConfig,
+  AdminPromotionItem,
   AdminRealStats,
+  AdminRevenueState,
   CityAlert,
   CityRequest,
   EconomyConfig,
@@ -39,6 +44,7 @@ import {
   WalletTransaction,
   WithdrawalRequest,
 } from '../types/launchpad';
+import { DEFAULT_ECONOMY_CONFIG } from '../data/earningData';
 import {
   getOrCreateDeviceId,
   isValidDocumentId,
