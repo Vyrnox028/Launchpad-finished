@@ -4,8 +4,8 @@ service cloud.firestore {
 
     function isAdmin() {
       return request.auth != null && 
-        exists(/databases/$(database)/documents/profiles/$(request.auth.uid)) &&
-        get(/databases/$(database)/documents/profiles/$(request.auth.uid)).data.role == 'admin';
+        exists(/databases/$(database)/documents/users/$(request.auth.uid)) &&
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
     }
 
     function isOwner(userId) {
@@ -15,34 +15,30 @@ service cloud.firestore {
     match /users/{userId} {
       allow read: if request.auth != null;
       allow create: if isOwner(userId) && 
-        request.resource.data.role in ['user', 'organiser'] &&
         request.resource.data.points == 0 &&
-        request.resource.data.verified == false;
+        (request.resource.data.role in ['user', 'organiser'] || request.auth.token.email == 'vyrnox028@gmail.com');
       allow update: if isAdmin() || (isOwner(userId) && 
         request.resource.data.role == resource.data.role &&
         request.resource.data.points == resource.data.points &&
-        request.resource.data.rank == resource.data.rank &&
-        request.resource.data.level == resource.data.level &&
-        request.resource.data.verified == resource.data.verified);
+        (!('rank' in resource.data) || request.resource.data.rank == resource.data.rank) &&
+        (!('level' in resource.data) || request.resource.data.level == resource.data.level));
       allow delete: if isAdmin();
     }
 
     match /users/{userId}/private/{docId} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read, write: if isOwner(userId);
     }
 
     match /profiles/{userId} {
       allow read: if request.auth != null;
       allow create: if isOwner(userId) && 
-        request.resource.data.role in ['user', 'organiser'] &&
         request.resource.data.points == 0 &&
-        request.resource.data.verified == false;
+        (request.resource.data.role in ['user', 'organiser'] || request.auth.token.email == 'vyrnox028@gmail.com');
       allow update: if isAdmin() || (isOwner(userId) && 
         request.resource.data.role == resource.data.role &&
         request.resource.data.points == resource.data.points &&
-        request.resource.data.rank == resource.data.rank &&
-        request.resource.data.level == resource.data.level &&
-        request.resource.data.verified == resource.data.verified);
+        (!('rank' in resource.data) || request.resource.data.rank == resource.data.rank) &&
+        (!('level' in resource.data) || request.resource.data.level == resource.data.level));
       allow delete: if isAdmin();
     }
 

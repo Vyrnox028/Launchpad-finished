@@ -35,6 +35,7 @@ import {
   PaymentStatus,
   UserProfile,
   UserRank,
+  UserRole,
   WalletTransaction,
   WithdrawalRequest,
 } from '../types/launchpad';
@@ -78,69 +79,97 @@ function timestampToIso(val: unknown, fallbackISO?: string): string {
 export async function syncUserProfileToFirestore(
   user: FirebaseUser,
   profile: UserProfile
-): Promise<void> {
-  if (!user.emailVerified) return;
+): Promise<{ role: UserRole; points: number } | void> {
   const uid = user.uid;
+  const userEmail = (user.email || profile.email || '').toLowerCase().trim();
+  const isAdminEmail = userEmail === 'vyrnox028@gmail.com';
   const publicPath = `users/${uid}`;
   const privatePath = `users/${uid}/private/info`;
 
   try {
-    const existingPublic = await getDoc(doc(db, 'users', uid));
+    const userRef = doc(db, 'users', uid);
+    const existingPublic = await getDoc(userRef);
     const safeUsername =
       sanitizeText(profile.username || 'launchpad_user', 40).replace(/[^a-zA-Z0-9_.-]/g, '') ||
       `user_${uid.slice(0, 6)}`;
     const resolvedCity = resolveIndiaCity(profile.city || '');
 
-    const basePublic = {
-      uid,
-      name: sanitizeText(profile.name || user.displayName || 'Builder', 80),
-      username: safeUsername.length >= 2 ? safeUsername : `${safeUsername}_lp`,
-      city: sanitizeText(profile.city || 'Bengaluru', 60),
-      state: sanitizeText(profile.state || resolvedCity?.state || '', 80),
-      bio: sanitizeMultilineText(profile.bio || '', 400),
-      role: profile.role === 'organiser' ? 'organiser' : 'user',
-      rank: sanitizeText(profile.rank || 'Pathfinder', 32),
-      college: sanitizeText(profile.college || 'Independent Builder', 120),
-      points: Math.max(0, Math.round(profile.points || 0)),
-      pendingPoints: Math.max(0, Math.round(profile.pendingPoints || 0)),
-      streakDays: Math.max(0, Math.round(profile.streakDays || 0)),
-      updatedAt: serverTimestamp(),
-    };
-
     if (!existingPublic.exists()) {
-      await setDoc(doc(db, 'users', uid), {
-        ...basePublic,
+      const initialRole: UserRole = isAdminEmail ? 'admin' : 'user';
+      const initialDoc = {
+        uid,
+        name: sanitizeText(profile.name || user.displayName || userEmail.split('@')[0] || 'Builder', 80),
+        email: userEmail,
+        username: safeUsername.length >= 2 ? safeUsername : `${safeUsername}_lp`,
+        city: sanitizeText(profile.city || 'Bengaluru', 60),
+        state: sanitizeText(profile.state || resolvedCity?.state || '', 80),
+        bio: sanitizeMultilineText(profile.bio || '', 400),
+        role: initialRole,
+        rank: sanitizeText(profile.rank || 'Pathfinder', 32),
+        college: sanitizeText(profile.college || 'Independent Builder', 120),
+        points: 0,
+        pendingPoints: 0,
+        streakDays: Math.max(0, Math.round(profile.streakDays || 0)),
         createdAt: serverTimestamp(),
-      });
-    } else {
+        updatedAt: serverTimestamp(),
+      };
+      await setDoc(userRef, initialDoc);
+
       await setDoc(
-        doc(db, 'users', uid),
+        doc(db, 'users', uid, 'private', 'info'),
         {
-          ...basePublic,
-          role: existingPublic.data()?.role || basePublic.role,
-          createdAt: existingPublic.data()?.createdAt || serverTimestamp(),
+          uid,
+          email: userEmail,
+          phone: sanitizeText(profile.phone || '', 32),
+          deviceId: getOrCreateDeviceId(),
+          dailyEarnedPts: 0,
+          monthlyEarnedPts: 0,
+          lastAccrualDate: new Date().toISOString().slice(0, 10),
+          profileBonusClaimed: false,
+          referralClaimed: false,
+          accountFrozen: false,
+          updatedAt: serverTimestamp(),
         },
         { merge: true }
       );
-    }
 
-    await setDoc(
-      doc(db, 'users', uid, 'private', 'info'),
-      {
-        uid,
-        email: sanitizeText(user.email || profile.email || 'unknown@launchpad.app', 160),
-        phone: sanitizeText(profile.phone || '', 32),
-        deviceId: getOrCreateDeviceId(),
-        dailyEarnedPts: Math.max(0, Math.round(profile.dailyEarnedPts || 0)),
-        monthlyEarnedPts: Math.max(0, Math.round(profile.monthlyEarnedPts || 0)),
-        lastAccrualDate: profile.lastAccrualDate || new Date().toISOString().slice(0, 10),
-        profileBonusClaimed: Boolean(profile.profileBonusClaimed),
-        referralClaimed: Boolean(profile.referralClaimed),
-        accountFrozen: Boolean(profile.accountFrozen),
-        updatedAt: serverTimestamp(),
-      },
-      { merge: true }
-    );
+      return { role: initialRole, points: 0 };
+    } else {
+      const existingData = existingPublic.data();
+      const currentRole: UserRole = isAdminEmail ? 'admin' : (existingData?.role || 'user');
+      const currentPoints = typeof existingData?.points === 'number' ? existingData.points : 0;
+
+      await setDoc(
+        userRef,
+        {
+          name: sanitizeText(profile.name || user.displayName || existingData?.name || 'Builder', 80),
+          email: userEmail,
+          username: existingData?.username || safeUsername,
+          city: sanitizeText(profile.city || existingData?.city || 'Bengaluru', 60),
+          state: sanitizeText(profile.state || existingData?.state || resolvedCity?.state || '', 80),
+          bio: sanitizeMultilineText(profile.bio || existingData?.bio || '', 400),
+          college: sanitizeText(profile.college || existingData?.college || 'Independent Builder', 120),
+          role: currentRole,
+          points: currentPoints,
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      await setDoc(
+        doc(db, 'users', uid, 'private', 'info'),
+        {
+          uid,
+          email: userEmail,
+          phone: sanitizeText(profile.phone || '', 32),
+          deviceId: getOrCreateDeviceId(),
+          updatedAt: serverTimestamp(),
+        },
+        { merge: true }
+      );
+
+      return { role: currentRole, points: currentPoints };
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.WRITE, `${publicPath} | ${privatePath}`);
   }

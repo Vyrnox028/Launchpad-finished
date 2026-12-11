@@ -271,15 +271,29 @@ function AppShell({
         setEnteredSession(true);
         void testFirestoreConnection();
         setState((prev) => {
+          const userEmail = (user.email || prev.profile.email || '').toLowerCase().trim();
+          const isAdminEmail = userEmail === 'vyrnox028@gmail.com';
           const nextProfile = {
             ...prev.profile,
             name: user.displayName || prev.profile.name,
             email: user.email || prev.profile.email,
+            role: (isAdminEmail ? 'admin' : prev.profile.role) as UserRole,
             deviceId: prev.profile.deviceId || getOrCreateDeviceId(),
           };
-          if (user.emailVerified) {
-            void syncUserProfileToFirestore(user, nextProfile).catch(() => {});
-          }
+          void syncUserProfileToFirestore(user, nextProfile)
+            .then((synced) => {
+              if (synced?.role) {
+                setState((p) => ({
+                  ...p,
+                  profile: {
+                    ...p.profile,
+                    role: synced.role,
+                    points: typeof synced.points === 'number' ? synced.points : p.profile.points,
+                  },
+                }));
+              }
+            })
+            .catch(() => {});
           return {
             ...prev,
             demoMode: false,

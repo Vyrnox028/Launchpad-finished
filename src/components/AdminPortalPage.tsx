@@ -114,43 +114,7 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
   onExit,
 }) => {
   const { play } = useSound();
-  const [adminToken, setAdminToken] = useState<string | null>(null);
-  const [verifiedEmail, setVerifiedEmail] = useState<string | null>(null);
-  const [adminEmailInput, setAdminEmailInput] = useState<string>(
-    () => (authUserEmail || '').trim().toLowerCase()
-  );
-  const [passcode, setPasscode] = useState('');
-  const [errorMsg, setErrorMsg] = useState('');
-  const [submittingAuth, setSubmittingAuth] = useState(false);
-  const [bootstrapRequired, setBootstrapRequired] = useState(false);
-  const [statusLoading, setStatusLoading] = useState(true);
-
-  const authed = Boolean(adminToken);
-
-  useEffect(() => {
-    if (authUserEmail) {
-      setAdminEmailInput(authUserEmail.trim().toLowerCase());
-    }
-  }, [authUserEmail]);
-
-  useEffect(() => {
-    let active = true;
-    fetch('/api/admin/status')
-      .then((res) => res.json())
-      .then((data) => {
-        if (!active) return;
-        setBootstrapRequired(Boolean(data?.bootstrapRequired));
-      })
-      .catch(() => {
-        // Fallback smoothly
-      })
-      .finally(() => {
-        if (active) setStatusLoading(false);
-      });
-    return () => {
-      active = false;
-    };
-  }, []);
+  const isAdmin = profile.role === 'admin';
 
   const [tab, setTab] = useState<
     | 'overview'
@@ -277,155 +241,34 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
         id: `log-${Date.now()}`,
         timestamp: new Date().toLocaleTimeString(),
         action,
-        admin: verifiedEmail || authUserEmail || 'admin',
+        admin: authUserEmail || profile.email || 'admin',
       },
       ...prev,
     ]);
   };
 
-  const handleLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const cleanEmail = (authUserEmail || adminEmailInput).trim().toLowerCase();
-    const cleanPasscode = passcode.trim();
-    if (!cleanEmail) {
-      play('error');
-      setErrorMsg('Please sign in with an allowlisted Admin email first.');
-      return;
-    }
-    if (cleanPasscode.length < 6) {
-      play('error');
-      setErrorMsg('Passcode must be at least 6 characters.');
-      return;
-    }
-
-    setSubmittingAuth(true);
-    setErrorMsg('');
-    try {
-      const endpoint = bootstrapRequired ? '/api/admin/bootstrap' : '/api/admin/verify';
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: cleanEmail, passcode: cleanPasscode }),
-      });
-      const data = await res.json();
-      if (!res.ok || !data?.verified || !data?.token) {
-        play('error');
-        setErrorMsg(data?.error || 'Admin verification failed.');
-        return;
-      }
-      play('success');
-      setAdminToken(data.token);
-      setVerifiedEmail(data.email || cleanEmail);
-      setBootstrapRequired(false);
-      setPasscode('');
-      logAction('Verified Admin session via server allowlist + passcode');
-      onToast('Admin Command Center unlocked');
-    } catch {
-      play('error');
-      setErrorMsg('Could not reach Admin verification service.');
-    } finally {
-      setSubmittingAuth(false);
-    }
-  };
-
-  if (!authed) {
+  if (!isAdmin) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-[#070B1A] p-4 text-white">
         <motion.div
           initial={{ opacity: 0, scale: 0.94 }}
           animate={{ opacity: 1, scale: 1 }}
-          className="w-full max-w-md rounded-3xl border border-cyan-500/30 bg-slate-900/90 p-8 shadow-2xl backdrop-blur-xl space-y-6"
+          className="w-full max-w-md rounded-3xl border border-rose-500/30 bg-slate-900/90 p-8 shadow-2xl backdrop-blur-xl space-y-6 text-center"
         >
-          <div className="flex flex-col items-center text-center">
-            <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-gradient-to-tr from-cyan-500 to-indigo-600 shadow-lg shadow-cyan-500/30">
-              <Lock className="w-8 h-8 text-white" />
-            </div>
-            <h1 className="mt-4 font-display text-xl font-bold">
-              Launchpad Secure Admin Portal
-            </h1>
-            <p className="mt-1 text-xs text-slate-400">
-              Restricted to allowlisted Admin accounts with server-verified passcode.
-            </p>
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-rose-500/20 text-rose-400 mx-auto">
+            <Lock className="w-8 h-8" />
           </div>
-
-          {isDemoMode && !authUserEmail && (
-            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-200 space-y-1">
-              <div className="font-bold">Demo Mode Active</div>
-              <p className="opacity-90">
-                Demo mode cannot bypass Admin authorization. Sign in with an allowlisted Google or Email admin account and enter your Admin passcode below.
-              </p>
-            </div>
-          )}
-
-          {bootstrapRequired && !statusLoading && (
-            <div className="rounded-2xl border border-cyan-500/30 bg-cyan-500/10 p-3.5 text-xs text-cyan-200 space-y-1">
-              <div className="font-bold">First-Run Admin Claim</div>
-              <p className="opacity-90">
-                No <code>ADMIN_PASSCODE</code> environment variable was set yet. Choose a 6+ character Admin passcode with your allowlisted email to claim this instance.
-              </p>
-            </div>
-          )}
-
-          <form onSubmit={handleLogin} className="space-y-4">
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                Allowlisted Admin Email
-              </label>
-              <input
-                type="email"
-                required
-                value={authUserEmail || adminEmailInput}
-                readOnly={Boolean(authUserEmail)}
-                onChange={(e) => {
-                  setAdminEmailInput(e.target.value);
-                  setErrorMsg('');
-                }}
-                placeholder="admin@yourdomain.com"
-                className="w-full min-h-[44px] rounded-xl border border-white/15 bg-white/5 px-3.5 text-sm text-white placeholder-white/30 focus:border-cyan-400 focus:outline-none read-only:opacity-80"
-              />
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1">
-                {bootstrapRequired ? 'Set Admin Passcode (6+ chars)' : 'Admin Passcode'}
-              </label>
-              <div className="relative">
-                <KeyRound className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-cyan-400" />
-                <input
-                  type="password"
-                  required
-                  value={passcode}
-                  onChange={(e) => {
-                    setPasscode(e.target.value);
-                    setErrorMsg('');
-                  }}
-                  placeholder={bootstrapRequired ? 'Create Admin passcode...' : 'Enter server passcode...'}
-                  className="w-full min-h-[44px] rounded-xl border border-white/15 bg-white/5 pl-10 pr-4 text-sm text-white placeholder-white/30 focus:border-cyan-400 focus:outline-none"
-                  autoFocus
-                />
-              </div>
-              {errorMsg && <p className="mt-1.5 text-xs text-rose-400">{errorMsg}</p>}
-            </div>
-
-            <button
-              type="submit"
-              disabled={submittingAuth || statusLoading}
-              className="w-full min-h-[46px] rounded-xl bg-gradient-to-r from-cyan-500 to-indigo-600 text-sm font-semibold text-white shadow-lg shadow-cyan-500/25 hover:brightness-110 transition disabled:opacity-50"
-            >
-              {submittingAuth
-                ? 'Verifying...'
-                : bootstrapRequired
-                ? 'Claim & Unlock Admin Gateway'
-                : 'Verify & Unlock Admin Gateway'}
-            </button>
-          </form>
-
-          <div className="flex items-center justify-between pt-2 border-t border-white/10 text-xs text-slate-400">
-            <button type="button" onClick={onExit} className="hover:text-white transition">
-              ← Return to App
-            </button>
-            <span className="font-mono-tabular opacity-65">HMAC Session Protected</span>
-          </div>
+          <h1 className="font-display text-xl font-bold">Access Restricted</h1>
+          <p className="text-xs text-slate-400">
+            The Admin Command Center is accessible only to signed-in users whose Firestore profile role is set to <strong className="text-cyan-400">admin</strong>.
+          </p>
+          <button
+            type="button"
+            onClick={onExit}
+            className="w-full min-h-[42px] rounded-xl bg-slate-800 text-xs font-semibold text-white hover:bg-slate-700 transition"
+          >
+            Return to Launchpad
+          </button>
         </motion.div>
       </div>
     );
@@ -441,7 +284,7 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
             <div className="flex flex-wrap items-center gap-2">
               <h1 className="font-display text-lg font-bold">Admin Command Center</h1>
               <span className="rounded-full bg-cyan-500/20 px-2.5 py-0.5 text-[10px] font-bold text-cyan-400 uppercase tracking-wider font-mono-tabular">
-                {verifiedEmail}
+                {authUserEmail || profile.email || 'Admin'}
               </span>
               {maintenanceMode && (
                 <span className="rounded-full bg-rose-500/20 px-2.5 py-0.5 text-[10px] font-bold text-rose-400 uppercase tracking-wider font-mono-tabular animate-pulse">
@@ -459,14 +302,12 @@ export const AdminPortalPage: React.FC<AdminPortalPageProps> = ({
           type="button"
           onClick={() => {
             play('tap');
-            setAdminToken(null);
-            setVerifiedEmail(null);
-            logAction('Locked admin gateway');
+            logAction('Exited Admin Command Center');
             onExit();
           }}
           className="min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-4 text-xs font-semibold text-slate-200 hover:bg-white/10 transition"
         >
-          Lock & Exit
+          Exit Admin Center
         </button>
       </header>
 

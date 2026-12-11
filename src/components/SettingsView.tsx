@@ -21,6 +21,8 @@ import {
   VolumeX,
   Wand2,
 } from 'lucide-react';
+import { EmailAuthProvider, reauthenticateWithCredential, updatePassword } from 'firebase/auth';
+import { auth } from '../firebase';
 import { SoundName } from '../audio/SoundManager';
 import { useSettings } from '../context/SettingsContext';
 import {
@@ -136,6 +138,37 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const importInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [newPassword, setNewPassword] = useState('');
+  const [passwordLoading, setPasswordLoading] = useState(false);
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!auth.currentUser || !auth.currentUser.email) {
+      onToast('You must be signed in with email/password to change password.');
+      return;
+    }
+    if (newPassword.length < 6) {
+      onToast('New password must be at least 6 characters.');
+      return;
+    }
+    setPasswordLoading(true);
+    try {
+      const credential = EmailAuthProvider.credential(auth.currentUser.email, currentPassword);
+      await reauthenticateWithCredential(auth.currentUser, credential);
+      await updatePassword(auth.currentUser, newPassword);
+      play('success');
+      onToast('Password updated successfully!');
+      setCurrentPassword('');
+      setNewPassword('');
+    } catch (err: any) {
+      play('error');
+      onToast(err?.message || 'Failed to update password. Check your current password.');
+    } finally {
+      setPasswordLoading(false);
+    }
+  };
 
   const visibleSections = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -1398,6 +1431,46 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     className="hidden"
                   />
                 </div>
+              </div>
+
+              {/* Change Password */}
+              <div className="p-5 rounded-2xl border border-white/10 bg-slate-900/60 space-y-4">
+                <div className="flex items-center gap-2">
+                  <Lock className="w-4 h-4 text-cyan-400" />
+                  <h3 className="text-sm font-bold text-white">Change Password</h3>
+                </div>
+                <form onSubmit={handleChangePassword} className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">Current Password</label>
+                    <input
+                      type="password"
+                      required
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-3 text-xs text-white placeholder-white/30 focus:border-cyan-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-300 mb-1">New Password (6+ chars)</label>
+                    <input
+                      type="password"
+                      required
+                      minLength={6}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="••••••••"
+                      className="w-full min-h-[40px] rounded-xl border border-white/15 bg-white/5 px-3 text-xs text-white placeholder-white/30 focus:border-cyan-400 focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={passwordLoading}
+                    className="min-h-[40px] px-4 rounded-xl bg-cyan-500 font-semibold text-white hover:bg-cyan-400 transition text-xs disabled:opacity-50"
+                  >
+                    {passwordLoading ? 'Updating...' : 'Update Password'}
+                  </button>
+                </form>
               </div>
 
               {/* Reset to Defaults */}
