@@ -242,6 +242,26 @@ function AppShell({
     settings.animations.motionLevel !== 'full' || settings.accessibility.reducedMotion;
   const confettiEnabled = settings.animations.confetti && !reducedMotion;
 
+  // Unregister old service workers and clear caches on app start
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      if ('serviceWorker' in navigator) {
+        navigator.serviceWorker.getRegistrations().then((registrations) => {
+          for (const reg of registrations) {
+            void reg.unregister();
+          }
+        }).catch(() => {});
+      }
+      if ('caches' in window) {
+        caches.keys().then((names) => {
+          for (const name of names) {
+            void caches.delete(name);
+          }
+        }).catch(() => {});
+      }
+    }
+  }, []);
+
   // Firebase Auth listener & automatic Firestore sync
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {

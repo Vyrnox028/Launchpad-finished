@@ -12,7 +12,28 @@ service cloud.firestore {
       return request.auth != null && request.auth.uid == userId;
     }
 
-    // Profiles: user reads/edits own; cannot change role, points, rank, level, verified unless admin.
+    // Profiles: allow owner read and write. Never allow user to change role, points, rank, level, or verified unless admin.
+    match /users/{userId} {
+      allow read: if request.auth != null;
+      allow create: if isOwner(userId) && 
+        request.resource.data.role in ['user', 'organiser'] &&
+        request.resource.data.points == 0 &&
+        request.resource.data.verified == false;
+      allow update: if isAdmin() || (isOwner(userId) && 
+        request.resource.data.role == resource.data.role &&
+        request.resource.data.points == resource.data.points &&
+        request.resource.data.rank == resource.data.rank &&
+        request.resource.data.level == resource.data.level &&
+        request.resource.data.verified == resource.data.verified);
+      allow delete: if isAdmin();
+    }
+
+    // Private PII & Caps subcollection
+    match /users/{userId}/private/{docId} {
+      allow read, write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Legacy profiles collection if used
     match /profiles/{userId} {
       allow read: if request.auth != null;
       allow create: if isOwner(userId) && 
@@ -28,7 +49,21 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Listings: public reads only approved; organisers create pending and edit own pending; only admins approve/reject/delete.
+    // Listings / Opportunities
+    match /opportunities/{opportunityId} {
+      allow read: if resource.data.status == 'approved' || (request.auth != null && (resource.data.createdBy == request.auth.uid || isAdmin()));
+      allow create: if request.auth != null && 
+        request.resource.data.createdBy == request.auth.uid &&
+        request.resource.data.organiserId == request.auth.uid &&
+        request.resource.data.status == 'pending';
+      allow update: if isAdmin() || (request.auth != null && 
+        resource.data.createdBy == request.auth.uid && 
+        resource.data.status == 'pending' &&
+        request.resource.data.status == 'pending' &&
+        request.resource.data.createdBy == request.auth.uid);
+      allow delete: if isAdmin();
+    }
+
     match /listings/{listingId} {
       allow read: if resource.data.status == 'approved' || (request.auth != null && (resource.data.createdBy == request.auth.uid || isAdmin()));
       allow create: if request.auth != null && 
@@ -43,7 +78,7 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Applications: user creates/reads own; listing organiser reads/updates; admins do everything.
+    // Applications
     match /applications/{appId} {
       allow read: if request.auth != null && (resource.data.userId == request.auth.uid || resource.data.organiserId == request.auth.uid || isAdmin());
       allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
@@ -51,7 +86,12 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Wallet Transactions & Referrals: users read own only. No client writes.
+    // Wallet Transactions & Referrals
+    match /wallets/{userId}/transactions/{txId} {
+      allow read: if request.auth != null && (userId == request.auth.uid || isAdmin());
+      allow write: if isAdmin();
+    }
+
     match /wallet_transactions/{txId} {
       allow read: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
       allow write: if isAdmin();
@@ -62,7 +102,7 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Withdrawals: users create own with status pending and read own. Only admins update.
+    // Withdrawals
     match /withdrawals/{wId} {
       allow read: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
       allow create: if request.auth != null && 
@@ -72,14 +112,34 @@ service cloud.firestore {
       allow delete: if isAdmin();
     }
 
-    // Reports: any signed-in user creates. Only admins read.
+    // Reports, Feedback, Flagged Activity, Bookings, Invoices
     match /reports/{reportId} {
       allow read: if isAdmin();
       allow create: if request.auth != null && request.resource.data.reporterUid == request.auth.uid;
       allow update, delete: if isAdmin();
     }
 
-    // Audit Log & Settings: only admins write. Signed-in users read settings.
+    match /feedback/{feedbackId} {
+      allow read: if isAdmin();
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /flaggedActivity/{flagId} {
+      allow read, write: if isAdmin();
+    }
+
+    match /bookings/{bookingId} {
+      allow read, write: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
+    }
+
+    match /invoices/{invoiceId} {
+      allow read, write: if request.auth != null && (resource.data.organiserId == request.auth.uid || isAdmin());
+      allow create: if request.auth != null && request.resource.data.organiserId == request.auth.uid;
+    }
+
+    // Audit Log & Settings
     match /audit_log/{logId} {
       allow read, write: if isAdmin();
     }
@@ -89,10 +149,26 @@ service cloud.firestore {
       allow write: if isAdmin();
     }
 
-    // Cities: everyone reads, only admins write.
+    match /config/{configId} {
+      allow read: if request.auth != null;
+      allow write: if isAdmin();
+    }
+
+    // Cities, City Requests, City Alerts
     match /cities/{cityId} {
       allow read: if true;
       allow write: if isAdmin();
+    }
+
+    match /cityRequests/{requestId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && request.resource.data.requestedBy == request.auth.uid;
+      allow update, delete: if isAdmin();
+    }
+
+    match /cityAlerts/{alertId} {
+      allow read, write: if request.auth != null && (resource.data.userId == request.auth.uid || isAdmin());
+      allow create: if request.auth != null && request.resource.data.userId == request.auth.uid;
     }
   }
 }
